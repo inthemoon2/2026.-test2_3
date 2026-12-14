@@ -78,18 +78,59 @@ async function callWithPw(action, pw, extra = {}) {
     throw e;
   }
 }
-/* 비밀번호 칸에 한글이 들어가면 바로 알려 줌 */
-document.addEventListener('input', e => {
-  const i = e.target; if (!i.matches || !i.matches('#tpw,#ulpw')) return;
-  let w = i.parentElement.nextElementSibling;
-  if (!w || !w.classList.contains('kowarn')) { w = document.createElement('div'); w.className = 'kowarn warnline'; w.style.margin = '4px 0'; i.parentElement.after(w); }
-  w.textContent = hasKo(i.value) ? `⌨ 한글로 입력되고 있어요 → 영문으로 읽으면 "${koToEn(i.value)}" (한/영 키를 누르거나, 그대로 로그인해도 자동으로 바꿔 확인해요)` : '';
+/* ── 자체 비밀번호 입력 칸 ──
+ * 브라우저 입력칸(type=password 등)을 쓰지 않고, 눌린 '물리 키'(e.code)를 직접 읽는다.
+ * → 한/영 상태, 한글 입력기(IME), 키보드 보안 프로그램과 상관없이 영문·숫자가 입력되고 백스페이스로 지워진다. */
+const SECRET = {};
+function secretBox(id, opt = {}) {
+  SECRET[id] = { v: '', show: false, digits: !!opt.digits, max: opt.max || 40, enter: opt.enter || null };
+  const pad = opt.digits ? `<div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 'C', 0, '⌫'].map(k => `<button type="button" data-sk="${id}" data-k="${k}">${k === 'C' ? '전체 지움' : k}</button>`).join('')}</div>` : '';
+  return `<div class="row" style="flex-wrap:nowrap;gap:6px"><div class="secret" id="${id}" tabindex="0" role="textbox" aria-label="${esc(opt.label || '비밀번호')}"><span class="sv"></span><span class="caret"></span><span class="ph">${esc(opt.ph || '여기를 누르고 입력')}</span></div>
+    <button type="button" class="sm" data-eye="${id}">👁 보기</button></div>${pad}`;
+}
+function secretVal(id) { return SECRET[id] ? SECRET[id].v : ''; }
+function secretSet(id, v) {
+  const st = SECRET[id], el = document.getElementById(id); if (!st || !el) return;
+  st.v = v.slice(0, st.max);
+  $('.sv', el).textContent = st.show ? st.v : '●'.repeat(st.v.length);
+  $('.ph', el).style.display = st.v ? 'none' : '';
+}
+const CODE_SHIFT = { Digit1: '!', Digit2: '@', Digit3: '#', Digit4: '$', Digit5: '%', Digit6: '^', Digit7: '&', Digit8: '*', Digit9: '(', Digit0: ')', Minus: '_', Equal: '+', Period: '>', Comma: '<', Slash: '?' };
+const CODE_PLAIN = { Minus: '-', Equal: '=', Period: '.', Comma: ',', Slash: '/', Space: ' ' };
+function keyChar(e) {
+  const c = e.code || '';
+  if (/^Key[A-Z]$/.test(c)) { const l = c.slice(3).toLowerCase(); return (e.shiftKey !== e.getModifierState('CapsLock')) ? l.toUpperCase() : l; }
+  if (/^Digit\d$/.test(c)) return e.shiftKey ? CODE_SHIFT[c] : c.slice(5);
+  if (/^Numpad\d$/.test(c)) return c.slice(6);
+  if (e.shiftKey && CODE_SHIFT[c]) return CODE_SHIFT[c];
+  if (CODE_PLAIN[c]) return CODE_PLAIN[c];
+  if (e.key && e.key.length === 1 && e.key.charCodeAt(0) < 128) return e.key; // 코드가 없는 환경 대비
+  return '';
+}
+document.addEventListener('keydown', e => {
+  const el = e.target.closest && e.target.closest('.secret'); if (!el) return;
+  const st = SECRET[el.id]; if (!st) return;
+  if (e.key === 'Tab') return;
+  if (e.ctrlKey || e.metaKey || e.altKey) { if ((e.key || '').toLowerCase() === 'v') return; e.preventDefault(); return; }
+  e.preventDefault();
+  if (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter') { if (st.enter) st.enter(); return; }
+  if (e.code === 'Backspace' || e.key === 'Backspace') return secretSet(el.id, st.v.slice(0, -1));
+  if (e.code === 'Delete' || e.code === 'Escape') return secretSet(el.id, '');
+  const ch = keyChar(e); if (!ch) return;
+  if (st.digits && !/\d/.test(ch)) return;
+  secretSet(el.id, st.v + ch);
+});
+document.addEventListener('paste', e => {
+  const el = e.target.closest && e.target.closest('.secret'); if (!el || !SECRET[el.id] || (S.quiz && S.quiz.active)) return;
+  e.preventDefault(); let t = (e.clipboardData && e.clipboardData.getData('text') || '').trim();
+  if (SECRET[el.id].digits) t = t.replace(/\D/g, ''); secretSet(el.id, SECRET[el.id].v + t);
 });
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-eye]'); if (!b) return;
-  const i = document.getElementById(b.dataset.eye); if (!i) return;
-  const show = i.classList.contains('masked'); i.classList.toggle('masked', !show);
-  b.textContent = show ? '🙈 숨기기' : '👁 보기'; i.focus();
+  const k = e.target.closest('[data-sk]');
+  if (k) { const id = k.dataset.sk, v = secretVal(id), key = k.dataset.k; secretSet(id, key === '⌫' ? v.slice(0, -1) : key === 'C' ? '' : v + key); return; }
+  const b = e.target.closest('[data-eye]'); if (!b || !SECRET[b.dataset.eye]) return;
+  const st = SECRET[b.dataset.eye]; st.show = !st.show; secretSet(b.dataset.eye, st.v);
+  b.textContent = st.show ? '🙈 숨기기' : '👁 보기'; document.getElementById(b.dataset.eye).focus();
 });
 function setWho(html) { $('#who').innerHTML = html; }
 function logout() { S.token = null; S.role = null; clearTimers(); detachGuards(); sess(null); renderLogin(); }
@@ -124,10 +165,10 @@ function renderLogin(tab = 'student') {
     <div class="tabs"><button data-t="student" class="${tab === 'student' ? 'on' : ''}">학생</button><button data-t="teacher" class="${tab === 'teacher' ? 'on' : ''}">교사</button></div>
     ${tab === 'student' ? `
       <label class="f">학번 (숫자 4자리, 예: 2315)</label><input type="text" id="lid" inputmode="numeric" maxlength="4" autocomplete="off">
-      <label class="f">비밀번호 (숫자 4자리)</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="text" class="masked" id="lpin" inputmode="numeric" maxlength="4" autocomplete="off" spellcheck="false" style="flex:1"><button type="button" class="sm" data-eye="lpin">👁 보기</button></div>
+      <label class="f">비밀번호 (숫자 4자리) — 칸을 누르고 키보드로 입력하거나 아래 숫자 버튼 사용</label>${secretBox('lpin', { digits: true, max: 4, label: '학생 비밀번호' })}
       <p class="muted">처음 접속하면 입력한 비밀번호가 등록됩니다. 2차시에도 같은 비밀번호를 사용하니 꼭 기억하세요.</p>
       <button class="pri" id="lgo" style="width:100%">시작하기</button>` : `
-      <label class="f">교사 비밀번호</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="text" class="masked" id="tpw" autocomplete="off" spellcheck="false" style="flex:1"><button type="button" class="sm" data-eye="tpw">👁 보기</button></div>
+      <label class="f">교사 비밀번호 — 칸을 누르고 입력 (한/영 상태와 상관없이 영문으로 입력돼요)</label>${secretBox('tpw', { label: '교사 비밀번호' })}
       <p class="muted">${DEMO ? '데모 비밀번호: teacher1234' : 'Apps Script 스크립트 속성 TEACHER_PASSWORD 값 · 👁 보기로 입력한 글자를 확인할 수 있어요'}</p>
       <button class="pri" id="tgo" style="width:100%">교사 화면 열기</button>`}
   </div>`;
@@ -136,23 +177,22 @@ function renderLogin(tab = 'student') {
     const go = async () => {
       $('#lgo').disabled = true;
       try {
-        const r = await call('studentLogin', { id: $('#lid').value, pin: $('#lpin').value });
+        const r = await call('studentLogin', { id: $('#lid').value, pin: secretVal('lpin') });
         S.token = r.token; S.role = 'student'; S.me = r.me; sess({ token: r.token, role: 'student' });
         if (S.me.quizStatus === 'inprogress') startQuiz(true); else renderStudentHome();
       } catch (e) { toast(e.message, true); $('#lgo').disabled = false; }
     };
-    $('#lgo').onclick = go; $('#lpin').onkeydown = e => e.key === 'Enter' && go();
-    $('#lpin').oninput = e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); };
+    $('#lgo').onclick = go; SECRET.lpin.enter = go;
     $('#lid').oninput = e => { e.target.value = e.target.value.replace(/\D/g, ''); if (e.target.value.length === 4) $('#lpin').focus(); };
   } else {
     const go = async () => {
       try {
-        const r = await callWithPw('teacherLogin', $('#tpw').value);
+        const r = await callWithPw('teacherLogin', secretVal('tpw'));
         S.token = r.token; S.role = 'teacher'; sess({ token: r.token, role: 'teacher' });
         renderTeacher();
       } catch (e) { toast(e.message, true); }
     };
-    $('#tgo').onclick = go; $('#tpw').onkeydown = e => e.key === 'Enter' && go();
+    $('#tgo').onclick = go; SECRET.tpw.enter = go; $('#tpw').focus();
   }
 }
 
@@ -689,12 +729,12 @@ function showLock() {
     <p>이탈이 ${S.quiz.lock.limit}회 기록되었습니다.<br><b>손을 들어 선생님께 알리세요.</b></p>
     <p class="muted">선생님이 교사 화면에서 해제하거나, 이 자리에서 교사 비밀번호로 해제할 수 있습니다. 잠긴 동안에도 시간은 흐릅니다.</p>
     <div style="text-align:left;border-top:1px solid var(--line);padding-top:10px;margin-top:10px">
-      <label class="f">교사 비밀번호 (선생님 입력)</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="text" class="masked" id="ulpw" autocomplete="off" spellcheck="false" style="flex:1"><button type="button" class="sm" data-eye="ulpw">👁 보기</button></div>
+      <label class="f">교사 비밀번호 (선생님 입력)</label>${secretBox('ulpw', { label: '교사 비밀번호' })}
       <label class="switch" style="margin:6px 0"><input type="checkbox" id="ulex" checked> 마지막 이탈을 실수로 인정(횟수에서 제외)</label>
       <button class="pri" id="ulgo" style="width:100%">잠금 해제</button></div>`);
   o.id = 'lockOv';
   $('#ulgo', o).onclick = async () => {
-    try { const r = await callWithPw('unlockOnDevice', $('#ulpw', o).value, { excuseLast: $('#ulex', o).checked }); updateLock(r); toast('잠금이 해제되었습니다.'); }
+    try { const r = await callWithPw('unlockOnDevice', secretVal('ulpw'), { excuseLast: $('#ulex', o).checked }); updateLock(r); toast('잠금이 해제되었습니다.'); }
     catch (e) { toast(e.message, true); }
   };
   clearInterval(lockPoll); lockPoll = setInterval(pollStatus, 5000);

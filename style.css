@@ -168,3 +168,13 @@ table.score tr.click:hover td{background:#f7f9ff;cursor:pointer}
 
 /* 비밀번호 가림: type=password 대신 사용 (키보드 보안 프로그램이 비밀번호 칸 입력을 가로채는 문제 회피) */
 .masked{-webkit-text-security:disc;text-security:disc}
+/* 자체 비밀번호 입력 칸 */
+.secret{flex:1;min-height:40px;display:flex;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:text;font-size:16px;letter-spacing:3px;user-select:none;-webkit-user-select:none;overflow:hidden;white-space:nowrap}
+.secret:focus{outline:none;border-color:var(--pri);box-shadow:0 0 0 3px var(--pri-soft)}
+.secret .ph{color:#9aa1ad;font-size:13.5px;letter-spacing:0}
+.secret .caret{display:none;width:2px;height:20px;background:var(--pri);margin-left:2px;animation:blink 1s step-end infinite}
+.secret:focus .caret{display:inline-block}
+.secret:focus .ph{display:none}
+.keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+.keypad button{padding:9px 0;font-size:16px;font-weight:700;background:#f7f8fb}
+.keypad button:hover{background:var(--pri-soft)}
