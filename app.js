@@ -1,0 +1,908 @@
+'use strict';
+/* ═════════════ 공통 ═════════════ */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const DEMO = !!window.DemoBackend;
+const API_URL = ((window.APP_CONFIG || {}).API_URL || '').trim();
+const S = { token: null, role: null, me: null, cfg: null, ws: null, quiz: null, timers: [] };
+
+async function call(action, payload = {}) {
+  if (S.token) payload.token = S.token;
+  if (DEMO) {
+    await sleep(60);
+    const r = window.DemoBackend.api(action, JSON.parse(JSON.stringify(payload)));
+    if (!r.ok) throw new Error(r.error); return r.data;
+  }
+  if (!API_URL) throw new Error('config.js에 API_URL(Apps Script 웹앱 주소)이 설정되지 않았습니다.');
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 30000);
+  let res;
+  try {
+    // text/plain: 사전 요청(preflight) 없이 Apps Script로 보내기 위함
+    res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, payload }), signal: ctl.signal, redirect: 'follow' });
+  } catch (e) { throw new Error('서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요.'); }
+  finally { clearTimeout(t); }
+  const r = await res.json().catch(() => null);
+  if (!r) throw new Error('서버 응답 오류 (웹앱 배포 설정을 확인하세요)');
+  if (!r.ok) throw new Error(r.error);
+  return r.data;
+}
+function toast(msg, err) {
+  const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), err ? 4200 : 2400);
+}
+function confetti(n = 90) {
+  const cols = ['#2f5bea', '#7b4fe0', '#f47230', '#00b894', '#f2a600', '#ee7fac'];
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement('i'); c.className = 'confetti';
+    c.style.left = Math.random() * 100 + 'vw'; c.style.background = cols[i % cols.length];
+    c.style.animationDuration = 1.8 + Math.random() * 1.6 + 's'; c.style.animationDelay = Math.random() * 0.5 + 's';
+    document.body.appendChild(c); setTimeout(() => c.remove(), 4200);
+  }
+}
+function clearTimers() { S.timers.forEach(t => clearInterval(t)); S.timers = []; }
+function fmtTime(ms) { if (!ms) return '-'; return new Date(Number(ms)).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
+function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
+function sess(v) { try { if (v === undefined) return JSON.parse(sessionStorage.getItem('dl_sess') || 'null'); if (v === null) sessionStorage.removeItem('dl_sess'); else sessionStorage.setItem('dl_sess', JSON.stringify(v)); } catch (e) { return null; } }
+function modal(html, opts = {}) {
+  const o = document.createElement('div'); o.className = 'overlay'; o.innerHTML = `<div class="panel ${opts.big ? 'big' : ''}">${html}</div>`;
+  $('#layer').appendChild(o); return o;
+}
+function confirmBox(msg, okText = '확인') {
+  return new Promise(res => {
+    const o = modal(`<p style="white-space:pre-line">${esc(msg)}</p><div class="row" style="justify-content:center;margin-top:14px"><button data-v="0">취소</button><button class="pri" data-v="1">${esc(okText)}</button></div>`);
+    $$('button', o).forEach(b => b.onclick = () => { o.remove(); res(b.dataset.v === '1'); });
+  });
+}
+function setWho(html) { $('#who').innerHTML = html; }
+function logout() { S.token = null; S.role = null; clearTimers(); detachGuards(); sess(null); renderLogin(); }
+
+/* ═════════════ 시작 · 로그인 ═════════════ */
+async function boot() {
+  if (DEMO) { $('#modeTag').textContent = '데모 모드(이 브라우저에만 저장)'; $('#modeTag').classList.remove('hidden'); }
+  try { S.cfg = await call('config'); }
+  catch (e) { $('#app').innerHTML = `<div class="card"><h2>연결 오류</h2><p>${esc(e.message)}</p></div>`; return; }
+  const saved = sess();
+  if (saved) {
+    S.token = saved.token; S.role = saved.role;
+    try {
+      if (saved.role === 'teacher') return renderTeacher();
+      S.me = await call('me');
+      if (S.me.quizStatus === 'inprogress') return startQuiz(true);
+      return renderStudentHome();
+    } catch (e) { S.token = null; sess(null); }
+  }
+  renderLogin();
+}
+
+function renderLogin(tab = 'student') {
+  setWho(''); $('#app').className = '';
+  $('#app').innerHTML = `
+  <div class="card hero" style="max-width:720px;margin:10px auto 16px">
+    <h2 style="font-size:22px">딥러닝으로 세상의 문제를 풀어 보자</h2>
+    <p style="margin:0 0 6px">컴퓨터 비전·자연어 처리·음성 인식 중 한 분야를 골라 핵심 기술의 원리와 발전 흐름을 조사하고, 딥러닝 모델을 직접 실습해 결과를 수치로 분석합니다.</p>
+    <p class="muted" style="margin:0"><b>1차시</b> 정보 검색 + 활동지 작성 + 실험실 · <b>2차시</b> 내 활동지 기반 이해도 평가</p>
+  </div>
+  <div class="card" style="max-width:420px;margin:0 auto">
+    <div class="tabs"><button data-t="student" class="${tab === 'student' ? 'on' : ''}">학생</button><button data-t="teacher" class="${tab === 'teacher' ? 'on' : ''}">교사</button></div>
+    ${tab === 'student' ? `
+      <label class="f">학번 (숫자 4자리, 예: 2315)</label><input type="text" id="lid" inputmode="numeric" maxlength="4" autocomplete="off">
+      <label class="f">비밀번호 (숫자 4자리)</label><input type="password" id="lpin" inputmode="numeric" maxlength="4">
+      <p class="muted">처음 접속하면 입력한 비밀번호가 등록됩니다. 2차시에도 같은 비밀번호를 사용하니 꼭 기억하세요.</p>
+      <button class="pri" id="lgo" style="width:100%">시작하기</button>` : `
+      <label class="f">교사 비밀번호</label><input type="password" id="tpw">
+      <p class="muted">${DEMO ? '데모 비밀번호: teacher1234' : 'Apps Script 스크립트 속성 TEACHER_PASSWORD 값'}</p>
+      <button class="pri" id="tgo" style="width:100%">교사 화면 열기</button>`}
+  </div>`;
+  $$('.tabs button').forEach(b => b.onclick = () => renderLogin(b.dataset.t));
+  if (tab === 'student') {
+    const go = async () => {
+      $('#lgo').disabled = true;
+      try {
+        const r = await call('studentLogin', { id: $('#lid').value, pin: $('#lpin').value });
+        S.token = r.token; S.role = 'student'; S.me = r.me; sess({ token: r.token, role: 'student' });
+        if (S.me.quizStatus === 'inprogress') startQuiz(true); else renderStudentHome();
+      } catch (e) { toast(e.message, true); $('#lgo').disabled = false; }
+    };
+    $('#lgo').onclick = go; $('#lpin').onkeydown = e => e.key === 'Enter' && go();
+    $('#lid').oninput = e => { e.target.value = e.target.value.replace(/\D/g, ''); if (e.target.value.length === 4) $('#lpin').focus(); };
+  } else {
+    const go = async () => {
+      try {
+        const r = await call('teacherLogin', { password: $('#tpw').value });
+        S.token = r.token; S.role = 'teacher'; sess({ token: r.token, role: 'teacher' });
+        renderTeacher();
+      } catch (e) { toast(e.message, true); }
+    };
+    $('#tgo').onclick = go; $('#tpw').onkeydown = e => e.key === 'Enter' && go();
+  }
+}
+
+/* ═════════════ 학생 홈 ═════════════ */
+async function renderStudentHome() {
+  clearTimers(); detachGuards();
+  try { S.me = await call('me'); } catch (e) { return logout(); }
+  const m = S.me, st = m.settings, prog = progressOf(m.ws);
+  setWho(`학번 <b>${esc(m.id)}</b> <button class="sm" id="lo">로그아웃</button>`); $('#lo').onclick = logout;
+  $('#app').className = '';
+  const wsState = m.wsSubmitted ? '<span class="pill ok">제출 완료</span>' : (m.wsSaved ? '<span class="pill warn">작성 중</span>' : '<span class="pill">미작성</span>');
+  const qState = { none: '<span class="pill">미응시</span>', inprogress: '<span class="pill warn">응시 중</span>', submitted: '<span class="pill ok">제출 완료</span>' }[m.quizStatus];
+  $('#app').innerHTML = `
+  <div class="card hero"><h2 style="font-size:21px">${esc(m.id)}님, 반가워요 👋</h2>
+    <p class="muted" style="margin:0">${m.ws.topic ? '내 탐구 주제: <b style="color:#fff">' + esc(m.ws.topic) + '</b>' : '아직 탐구 주제를 정하지 않았어요. 1차시 활동지에서 분야와 주제를 먼저 골라 보세요.'}</p></div>
+  <div class="steps2">
+    <div class="card stepcard"><span class="num">1</span><h2>1차시 · 활동지 ${wsState}</h2>
+      <div class="row" style="margin:6px 0 10px"><div class="ring" style="--p:${prog.pct}"><span>${prog.pct}%</span></div>
+        <div class="muted">배지 ${prog.on}/${prog.total}개 획득<br>${m.wsSaved ? '마지막 저장 ' + fmtTime(m.wsSaved) : '자동 저장됩니다'}</div></div>
+      <button class="pri" id="goWs">${m.wsSubmitted || !st.wsOpen ? '활동지 보기' : '활동지 이어서 쓰기'}</button>
+      ${!st.wsOpen && !m.wsSubmitted ? '<p class="muted">지금은 작성 시간이 아닙니다(읽기 전용).</p>' : ''}
+    </div>
+    <div class="card stepcard"><span class="num">2</span><h2>2차시 · 이해도 평가 ${qState}</h2>
+      <p class="muted">내가 쓴 활동지를 바탕으로 만들어진 8문항을 풉니다. 활동지는 볼 수 없고, 다른 창 이동·복사·붙여넣기는 이탈로 기록됩니다.</p>
+      ${m.quizStatus === 'submitted' ? `<p>🎉 제출 완료! 수고했어요.</p>${m.quizResult ? '<ul>' + m.quizResult.map(r => `<li>${esc(r.name)}: ${esc(r.quiz || '-')}</li>`).join('') + '</ul>' : ''}`
+        : st.quizOpen ? `<button class="pri" id="goQuiz">이해도 평가 안내 보기</button>` : '<p class="muted">선생님이 평가를 열면 시작할 수 있습니다. <button class="sm" id="rf">새로고침</button></p>'}
+    </div>
+  </div>`;
+  $('#goWs').onclick = renderWorksheet;
+  if ($('#goQuiz')) $('#goQuiz').onclick = quizIntro;
+  if ($('#rf')) $('#rf').onclick = renderStudentHome;
+}
+
+/* ═════════════ 활동지 ═════════════ */
+const FIELD_HINT = {
+  cv: { tech: 'CNN(합성곱 신경망), 객체 탐지(YOLO), 이미지 분할(U-Net), 비전 트랜스포머(ViT), 생성 모델(GAN·확산 모델) 등', prac: 'Teachable Machine 이미지 프로젝트, Colab에서 Keras로 MNIST·CIFAR-10 분류 등',
+    s1: ['CNN 합성곱 원리', '풀링 층 역할', 'YOLO 객체 탐지 원리', 'Vision Transformer 원리'], s2: ['컴퓨터 비전 발전 역사', 'AlexNet 이미지넷 2012', '컴퓨터 비전 실생활 활용 사례', '컴퓨터 비전 최신 동향'], s3: ['Teachable Machine 이미지 분류', 'Keras MNIST 분류 Colab'] },
+  nlp: { tech: 'RNN·LSTM, 워드 임베딩(Word2Vec), 어텐션·트랜스포머, BERT, GPT 등', prac: 'Colab 영화 리뷰 감성 분석(IMDB), Hugging Face 파이프라인으로 감성 분석·요약 등',
+    s1: ['RNN LSTM 원리', '워드 임베딩 원리', '트랜스포머 셀프 어텐션 원리', 'BERT GPT 차이'], s2: ['자연어 처리 발전 역사', 'Attention is All You Need 2017', '자연어 처리 실생활 활용 사례', '대규모 언어 모델 최신 동향'], s3: ['Keras IMDB 감성 분석 Colab', 'Hugging Face pipeline 감성 분석'] },
+  speech: { tech: '스펙트로그램·MFCC 특징 추출, RNN·CTC 기반 음성 인식, 트랜스포머 기반 음성 인식(Whisper), 음성 합성(TTS) 등', prac: 'Teachable Machine 오디오 프로젝트, Colab 음성 명령어 인식(Speech Commands) 등',
+    s1: ['MFCC 스펙트로그램 원리', 'CTC 음성 인식 원리', 'Whisper 음성 인식 원리', 'TTS 음성 합성 원리'], s2: ['음성 인식 기술 발전 역사', '음성 인식 실생활 활용 사례', '음성 AI 최신 동향'], s3: ['Teachable Machine 오디오 프로젝트', 'TensorFlow speech commands 튜토리얼'] }
+};
+function searchChips(key) {
+  const h = FIELD_HINT[S.ws.field]; if (!h || !h[key]) return '';
+  return `<div class="search-chips"><span class="muted">🔎 검색해 보기:</span>${h[key].map(q => `<a href="https://www.google.com/search?q=${encodeURIComponent(q)}" target="_blank" rel="noopener">${esc(q)}</a>`).join('')}</div>`;
+}
+function rubricGuide(e) { const rb = S.cfg.rubric[e]; return `<div class="guide"><b>만점(${rb.max}점) 기준</b> ${esc(rb.desc[0])}</div>`; }
+function getPath(o, p) { const v = p.split('.').reduce((a, k) => a == null ? '' : a[k], o); return v == null ? '' : v; }
+function setPath(o, p, v) { const ks = p.split('.'); let a = o; ks.slice(0, -1).forEach(k => a = a[k]); a[ks[ks.length - 1]] = v; }
+function F(path, label, opt = {}) {
+  const v = getPath(S.ws, path), ro = opt.ro ? 'disabled' : '';
+  const ph = opt.ph ? `placeholder="${esc(opt.ph)}"` : '';
+  const lab = label ? `<label class="f">${esc(label)}</label>` : '';
+  if (opt.ta) return `${lab}<textarea data-p="${path}" ${ro} ${ph} style="${opt.h ? 'min-height:' + opt.h + 'px' : ''}">${esc(v)}</textarea>${opt.ro ? '' : `<div class="cnt" data-c="${path}"></div>`}`;
+  if (opt.sel) return `${lab}<select data-p="${path}" ${ro}><option value="">선택</option>${opt.sel.map(([k, t]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+  return `${lab}<input type="text" data-p="${path}" value="${esc(v)}" ${ro} ${ph}>`;
+}
+
+const L = v => String(v || '').replace(/\s/g, '').length;
+function checks(w) {
+  if (!w) return [];
+  const techs = w.techs.filter(t => L(t.name) && L(t.principle) >= 40).length;
+  const ev = w.timeline.filter(t => /\d/.test(t.year) && L(t.event)).length;
+  return [
+    { sec: 0, ic: '🎯', t: '분야·탐구 주제 정하기', ok: !!w.field && L(w.topic) >= 5 },
+    { sec: 1, ic: '🔬', t: `핵심 기술 3개 원리 서술 (${techs}/3)`, ok: techs >= 3 },
+    { sec: 1, ic: '⚖️', t: '공통점·차이점 비교', ok: L(w.compare.common) >= 10 && L(w.compare.diff) >= 10 },
+    { sec: 1, ic: '🧩', t: '비교 근거 2가지', ok: [w.compare.g1, w.compare.g2].filter(g => L(g) >= 15).length >= 2 },
+    { sec: 2, ic: '🕰️', t: `발전 흐름 3개 이상 (${ev})`, ok: ev >= 3 },
+    { sec: 2, ic: '🏙️', t: '실생활 사례 2가지', ok: w.cases.filter(c => L(c.name) && L(c.desc) >= 20).length >= 2 },
+    { sec: 2, ic: '🔭', t: '동향·전망과 근거 2가지', ok: L(w.trend) >= 20 && L(w.future) >= 20 && [w.tg1, w.tg2].filter(g => L(g) >= 15).length >= 2 },
+    { sec: 3, ic: '🧪', t: '직접 실습 + 결과 수치', ok: w.practice.status === 'done' && [w.practice.acc, w.practice.loss, w.practice.otherVal].some(v => /\d/.test(v)) },
+    { sec: 3, ic: '💡', t: '결과의 의미와 한계점', ok: [w.mean1, w.mean2].some(g => L(g) >= 15) && [w.lim1, w.lim2].some(g => L(g) >= 15) },
+    { sec: 4, ic: '📝', t: '탐구 과정·결론 정리', ok: L(w.report.process) >= 30 && L(w.report.conclusion) >= 30 },
+    { sec: 4, ic: '📚', t: '참고문헌 2개 정확히 표기', ok: w.refs.filter(r => L(r.author) && L(r.title) && (L(r.url) || L(r.date))).length >= 2 }
+  ];
+}
+function progressOf(w) { const c = checks(w), on = c.filter(x => x.ok).length; return { on, total: c.length, pct: c.length ? Math.round(on / c.length * 100) : 0 }; }
+const SECS = ['기본 정보', '핵심 기술 원리', '발전 흐름·사례', '딥러닝 탐구', '보고서'];
+
+function worksheetHtml(ro) {
+  const w = S.ws, h = FIELD_HINT[w.field] || { tech: '분야를 먼저 선택하면 예시가 표시됩니다.', prac: '' };
+  const o = (x = {}) => Object.assign({ ro }, x);
+  return `
+  <div class="card" id="sec0">
+    <div class="sec-h"><h2>0. 기본 정보</h2></div>
+    <div class="grid2">
+      <div>${F('field', '선택 분야', o({ sel: [['cv', '👁️ 컴퓨터 비전'], ['nlp', '💬 자연어 처리'], ['speech', '🎙️ 음성 인식']] }))}</div>
+      <div>${F('topic', '탐구 주제(보고서 제목)', o({ ph: '예) CNN은 어떻게 고양이와 개를 구별할까?' }))}</div>
+    </div>
+  </div>
+
+  <div class="card" id="sec1">
+    <div class="sec-h"><h2>1. 핵심 기술 원리 분석</h2><span class="pts">25점</span></div>
+    ${rubricGuide(0)}
+    <p class="muted" data-hint="tech">예시 기술: ${esc(h.tech)}</p>
+    ${ro ? '' : `<div data-chips="s1">${searchChips('s1')}</div>`}
+    ${[0, 1, 2].map(i => `<div class="box"><div class="t">핵심 기술 ${i + 1}</div>
+      <div class="grid2"><div>${F(`techs.${i}.name`, '기술 이름', o())}</div><div>${F(`techs.${i}.source`, '참고한 출처(사이트·책 등)', o())}</div></div>
+      ${F(`techs.${i}.principle`, '작동 원리 (기능 나열이 아니라 "어떻게" 동작하는지 내 말로)', o({ ta: 1, ph: '입력 → 처리 과정 → 출력 순서로, 어떤 계산/구조가 핵심인지 설명' }))}</div>`).join('')}
+    <div class="box"><div class="t">기술 간 비교·분석</div>
+      <svg class="venn" viewBox="0 0 560 210" data-venn></svg>
+      <div class="grid2"><div>${F('compare.common', '공통점 (가운데)', o({ ta: 1 }))}</div><div>${F('compare.diff', '차이점', o({ ta: 1 }))}</div></div>
+      <div class="grid2"><div>${F('compare.g1', '비교 근거 ①', o({ ta: 1, ph: '왜 그렇게 말할 수 있는지 (구조·데이터·성능 등)' }))}</div><div>${F('compare.g2', '비교 근거 ②', o({ ta: 1 }))}</div></div>
+    </div>
+  </div>
+
+  <div class="card" id="sec2">
+    <div class="sec-h"><h2>2. 기술 발전 흐름 및 활용 사례</h2><span class="pts">30점</span></div>
+    ${rubricGuide(1)}
+    ${ro ? '' : `<div data-chips="s2">${searchChips('s2')}</div>`}
+    <div class="box"><div class="t">발전 흐름 (연도를 넣으면 타임라인에 바로 표시돼요)</div>
+      <div class="tl" data-tl></div><div data-tlwarn></div>
+      ${[0, 1, 2, 3, 4].map(i => `<div class="grid3" style="grid-template-columns:110px 1fr 1fr">
+        <div>${F(`timeline.${i}.year`, i ? '' : '연도', o({ ph: '예) 2012' }))}</div>
+        <div>${F(`timeline.${i}.event`, i ? '' : '사건·기술', o())}</div>
+        <div>${F(`timeline.${i}.meaning`, i ? '' : '의미(무엇이 달라졌나)', o())}</div></div>`).join('')}
+    </div>
+    ${[0, 1].map(i => `<div class="box"><div class="t">실생활 적용 사례 ${i + 1}</div>
+      <div class="grid2"><div>${F(`cases.${i}.name`, '사례 이름', o())}</div><div>${F(`cases.${i}.source`, '출처', o())}</div></div>
+      ${F(`cases.${i}.desc`, '어떤 기술이 어떻게 활용되는지', o({ ta: 1 }))}</div>`).join('')}
+    <div class="box"><div class="t">최신 동향과 향후 전망</div>
+      <div class="grid2"><div>${F('trend', '최신 동향', o({ ta: 1 }))}</div><div>${F('future', '향후 전망', o({ ta: 1 }))}</div></div>
+      <div class="grid2"><div>${F('tg1', '동향·전망의 근거 ①', o({ ta: 1, ph: '통계, 기사, 연구 결과 등' }))}</div><div>${F('tg2', '동향·전망의 근거 ②', o({ ta: 1 }))}</div></div>
+    </div>
+  </div>
+
+  <div class="card" id="sec3">
+    <div class="sec-h"><h2>3. 딥러닝 활용 탐구 (직접 실습)</h2><span class="pts">30점</span></div>
+    ${rubricGuide(2)}
+    <p class="muted" data-hint="prac">${h.prac ? '실습 예시: ' + esc(h.prac) + ' · 또는 아래 브라우저 실험실' : ''}</p>
+    ${ro ? '' : `<div data-chips="s3">${searchChips('s3')}</div>
+    <div class="row" style="margin:8px 0"><button id="labBtn">🧪 브라우저 딥러닝 실험실 열기</button><span class="muted">신경망 설정을 바꿔 가며 정확도·손실값을 직접 측정해 볼 수 있어요.</span></div>
+    <div id="labBox" class="hidden" style="margin-bottom:12px"></div>`}
+    <div class="grid2">
+      <div>${F('practice.tool', '실습 도구·환경', o({ ph: '예) Teachable Machine / Google Colab + Keras' }))}</div>
+      <div>${F('practice.data', '사용한 데이터', o({ ph: '예) 직접 찍은 사진 3종류 각 50장' }))}</div>
+    </div>
+    ${F('practice.process', '실습 과정 (모델·학습 설정·내가 바꿔 본 것)', o({ ta: 1, h: 100 }))}
+    <div class="grid2">
+      <div>${F('practice.codeMode', '실습 방식', o({ sel: [['self', '직접 코드 작성·수정 또는 도구 직접 설정'], ['example', '제공된 예시 코드를 대부분 그대로 사용']] }))}</div>
+      <div>${F('practice.status', '실습 결과 상태', o({ sel: [['done', '직접 실습해 결과를 얻음'], ['error', '실행 오류로 결과를 얻지 못함'], ['cited', '직접 실습 없이 다른 사람 결과 인용']] }))}</div>
+    </div>
+    <div class="box"><div class="t">결과 수치</div>
+      <div class="grid3" style="grid-template-columns:1fr 1fr 1fr 1fr">
+        <div>${F('practice.acc', '정확도(%)', o({ ph: '예) 87.5' }))}</div>
+        <div>${F('practice.loss', '손실값(loss)', o({ ph: '예) 0.32' }))}</div>
+        <div>${F('practice.otherName', '기타 지표 이름', o({ ph: '예) 훈련 정확도' }))}</div>
+        <div>${F('practice.otherVal', '기타 지표 값', o())}</div>
+      </div></div>
+    <div class="grid2"><div>${F('mean1', '결과의 의미 ①', o({ ta: 1 }))}</div><div>${F('mean2', '결과의 의미 ②', o({ ta: 1 }))}</div></div>
+    <div class="grid2"><div>${F('lim1', '한계점 ①', o({ ta: 1 }))}</div><div>${F('lim2', '한계점 ②', o({ ta: 1 }))}</div></div>
+  </div>
+
+  <div class="card" id="sec4">
+    <div class="sec-h"><h2>4. 보고서 구성</h2><span class="pts">15점</span></div>
+    ${rubricGuide(3)}
+    <p class="muted">보고서 형식: <b>주제</b>(0번에 작성) · <b>탐구 과정</b> · <b>결과</b> · <b>참고문헌</b>. 발표는 수업 시간에 따로 평가합니다.</p>
+    ${F('report.process', '탐구 과정 요약', o({ ta: 1, h: 90 }))}
+    ${F('report.conclusion', '결과 및 결론', o({ ta: 1, h: 90 }))}
+    <div class="box"><div class="t">참고문헌 (저자/기관, 제목, 발행일 또는 접속일, URL)</div>
+      ${[0, 1, 2, 3].map(i => `<div class="grid3" style="grid-template-columns:1fr 1.4fr .8fr 1.4fr">
+        <div>${F(`refs.${i}.author`, i ? '' : '저자·기관', o())}</div><div>${F(`refs.${i}.title`, i ? '' : '제목', o())}</div>
+        <div>${F(`refs.${i}.date`, i ? '' : '날짜', o({ ph: '2026.12.14' }))}</div><div>${F(`refs.${i}.url`, i ? '' : 'URL', o())}</div></div>`).join('')}
+    </div>
+  </div>`;
+}
+
+/* 시각 요소: 타임라인 · 벤 다이어그램 */
+function drawTimeline(root) {
+  const box = $('[data-tl]', root); if (!box) return;
+  const ev = S.ws.timeline.map((t, i) => ({ y: parseInt(t.year, 10), e: t.event, i })).filter(t => !isNaN(t.y) && L(t.e));
+  const warn = $('[data-tlwarn]', root);
+  if (!ev.length) { box.innerHTML = '<div class="line"></div><div class="muted" style="position:absolute;top:52px;left:0">연도와 사건을 입력하면 점이 찍혀요.</div>'; warn.innerHTML = ''; return; }
+  const ys = ev.map(t => t.y), mn = Math.min(...ys), mx = Math.max(...ys), sp = mx - mn || 1;
+  const sorted = ev.slice().sort((a, b) => a.y - b.y);
+  box.innerHTML = '<div class="line"></div>' + sorted.map((t, k) => {
+    const left = ev.length === 1 ? 50 : 6 + (t.y - mn) / sp * 88;
+    return `<div class="dot" style="left:${left}%"></div><div class="tlab ${k % 2 ? 'dn' : 'up'}" style="left:${left}%"><b>${t.y}</b>${esc(String(t.e).slice(0, 18))}</div>`;
+  }).join('');
+  const ordered = ev.every((t, k) => k === 0 || t.y >= ev[k - 1].y);
+  warn.innerHTML = ordered ? '' : `<div class="row"><span class="warnline">⚠ 입력 순서가 연도 순서와 달라요. 발전 흐름은 시간 순서대로 써야 해요.</span>${root.dataset.ro ? '' : '<button class="sm" id="tlSort">연도순으로 정렬</button>'}</div>`;
+  const b = $('#tlSort', root);
+  if (b) b.onclick = () => {
+    const rows = S.ws.timeline.slice();
+    const filled = rows.filter(t => !isNaN(parseInt(t.year, 10))).sort((a, c) => parseInt(a.year, 10) - parseInt(c.year, 10));
+    const rest = rows.filter(t => isNaN(parseInt(t.year, 10)));
+    S.ws.timeline = filled.concat(rest);
+    S.ws.timeline.forEach((t, i) => ['year', 'event', 'meaning'].forEach(k => { const el = $(`[data-p="timeline.${i}.${k}"]`, root); if (el) el.value = t[k]; }));
+    markDirty(); drawTimeline(root);
+  };
+}
+function wrapText(t, n, lines) {
+  t = String(t || '').trim(); const out = [];
+  while (t && out.length < lines) { out.push(t.slice(0, n)); t = t.slice(n); }
+  if (t && out.length) out[out.length - 1] = out[out.length - 1].slice(0, n - 1) + '…';
+  return out;
+}
+function drawVenn(root) {
+  const svg = $('[data-venn]', root); if (!svg) return;
+  const a = S.ws.techs[0].name || '기술 1', b = S.ws.techs[1].name || '기술 2';
+  const com = wrapText(S.ws.compare.common, 6, 4), c3 = S.ws.techs[2].name;
+  const tx = (lines, x, y) => lines.map((l, i) => `<text x="${x}" y="${y + i * 17}" text-anchor="middle" font-size="13" fill="#1d2433">${esc(l)}</text>`).join('');
+  svg.innerHTML = `
+    <circle cx="225" cy="105" r="100" fill="rgba(37,125,224,.13)" stroke="#257de0" stroke-width="2"/>
+    <circle cx="335" cy="105" r="100" fill="rgba(244,114,48,.13)" stroke="#f47230" stroke-width="2"/>
+    <text x="160" y="100" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2433">${esc(String(a).slice(0, 8))}</text>
+    <text x="400" y="100" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2433">${esc(String(b).slice(0, 8))}</text>
+    <text x="160" y="120" text-anchor="middle" font-size="11" fill="#5b6474">고유한 특징</text>
+    <text x="400" y="120" text-anchor="middle" font-size="11" fill="#5b6474">고유한 특징</text>
+    <text x="280" y="56" text-anchor="middle" font-size="12" font-weight="700" fill="#5b6474">공통점</text>
+    ${com.length ? tx(com, 280, 78) : '<text x="280" y="100" text-anchor="middle" font-size="12" fill="#5b6474">(아래 입력)</text>'}
+    ${c3 ? `<text x="280" y="204" text-anchor="middle" font-size="11" fill="#5b6474">기술 3 「${esc(String(c3).slice(0, 12))}」도 비교 근거에 활용해 보세요</text>` : ''}`;
+}
+
+let saveTimer = null, dirty = false, prevOn = null;
+function markDirty() {
+  dirty = true; const st = $('#sst'); if (st) st.textContent = '입력 중…';
+  store('dl_ws_' + S.me.id, { at: Date.now(), ws: S.ws });
+  clearTimeout(saveTimer); saveTimer = setTimeout(saveWs, 2500);
+  updateProgress();
+}
+function updateProgress() {
+  const c = checks(S.ws), on = c.filter(x => x.ok).length, pct = Math.round(on / c.length * 100);
+  const bar = $('#wsbar'); if (bar) bar.style.width = pct + '%';
+  const pt = $('#wspct'); if (pt) pt.textContent = `${pct}% · 배지 ${on}/${c.length}`;
+  SECS.forEach((_, s) => {
+    const a = $(`#wsnav a[data-s="${s}"]`); if (!a) return;
+    const mine = c.filter(x => x.sec === s), ok = mine.filter(x => x.ok).length;
+    a.classList.toggle('done', ok === mine.length); a.classList.toggle('part', ok > 0 && ok < mine.length);
+  });
+  const bd = $('#badges');
+  if (bd) bd.innerHTML = c.map(x => `<div class="badge ${x.ok ? 'on' : ''}"><span class="ic">${x.ic}</span>${esc(x.t)}</div>`).join('');
+  if (prevOn) c.forEach((x, i) => { if (x.ok && !prevOn[i]) toast(`🏅 배지 획득: ${x.t}`); });
+  if (prevOn && on === c.length && prevOn.some(v => !v)) { confetti(); toast('🎉 모든 배지를 모았어요! 마지막으로 내용을 점검하고 제출하세요.'); }
+  prevOn = c.map(x => x.ok);
+}
+
+async function renderWorksheet() {
+  clearTimers(); detachGuards();
+  S.me = await call('me');
+  S.ws = S.me.ws;
+  const ro = S.me.wsSubmitted || !S.me.settings.wsOpen;
+  const bk = store('dl_ws_' + S.me.id);
+  if (!ro && bk && bk.at > (S.me.wsSaved || 0) && JSON.stringify(bk.ws) !== JSON.stringify(S.ws)) {
+    if (await confirmBox('이 컴퓨터에 서버보다 최근에 입력한 내용이 남아 있습니다. 불러올까요?', '불러오기')) S.ws = bk.ws;
+  }
+  setWho(`학번 <b>${esc(S.me.id)}</b> <button class="sm" id="home">처음으로</button>`);
+  $('#home').onclick = async () => { if (dirty) await saveWs(); renderStudentHome(); };
+  $('#app').innerHTML = `
+    <div class="wsnav" id="wsnav"><div class="row" style="justify-content:space-between;margin-bottom:4px"><b>활동지 진행도</b><span class="muted" id="wspct"></span></div>
+      <div class="bar"><i id="wsbar" style="width:0"></i></div>
+      <div class="chips">${SECS.map((t, s) => `<a href="#sec${s}" data-s="${s}"><b>${s}</b>${t}</a>`).join('')}<a href="#secB"><b>🏅</b>배지</a></div></div>
+    ${ro ? '<div class="card" style="background:var(--warn-soft)">읽기 전용입니다. ' + (S.me.wsSubmitted ? '이미 제출했습니다.' : '작성 시간이 아닙니다.') + '</div>' : ''}
+    <div id="wsRoot" ${ro ? 'data-ro="1"' : ''}>${worksheetHtml(ro)}</div>
+    <div class="card" id="secB"><h2>🏅 성취 배지</h2><p class="muted">평가 기준의 만점 조건을 하나씩 채우면 배지가 켜져요. (점수가 아니라 체크리스트입니다)</p><div class="badges" id="badges"></div></div>
+    ${ro ? '' : `<div class="savebar"><span class="st" id="sst">${S.me.wsSaved ? '저장됨 ' + fmtTime(S.me.wsSaved) : '아직 저장 전'}</span>
+      <button id="saveNow" style="margin-left:auto">지금 저장</button><button class="pri" id="submitWs">최종 제출</button></div>`}`;
+  const root = $('#wsRoot');
+  prevOn = null; updateProgress(); drawTimeline(root); drawVenn(root);
+  $$('a[href^="#sec"]').forEach(a => a.onclick = e => { e.preventDefault(); const t = $(a.getAttribute('href')); if (t) t.scrollIntoView({ behavior: 'smooth' }); });
+  if (ro) return;
+  const onInput = e => {
+    const p = e.target.dataset.p; if (!p) return;
+    setPath(S.ws, p, e.target.value);
+    if (p === 'field') refreshFieldHints(root);
+    if (p.startsWith('timeline')) drawTimeline(root);
+    if (p.startsWith('compare') || /^techs\.[01]\.name/.test(p)) drawVenn(root);
+    updCount(e.target); markDirty();
+  };
+  root.addEventListener('input', onInput);
+  root.addEventListener('change', e => e.target.tagName === 'SELECT' && onInput(e));
+  $$('textarea[data-p]').forEach(updCount);
+  $('#saveNow').onclick = saveWs;
+  $('#labBtn').onclick = () => {
+    const box = $('#labBox'); const open = box.classList.toggle('hidden') === false;
+    $('#labBtn').textContent = open ? '🧪 실험실 닫기' : '🧪 브라우저 딥러닝 실험실 열기';
+    if (open && !box.dataset.on) { box.dataset.on = 1; window.Lab.mount(box, recordLab); }
+  };
+  $('#submitWs').onclick = async () => {
+    const p = progressOf(S.ws);
+    if (!await confirmBox(`배지 ${p.on}/${p.total}개를 모았어요.\n최종 제출하면 더 이상 수정할 수 없습니다.\n(2차시 이해도 평가를 시작해도 자동으로 제출 처리됩니다.)\n제출할까요?`, '제출')) return;
+    try { await call('submitWs', { ws: S.ws }); dirty = false; confetti(); toast('제출되었습니다. 수고했어요!'); renderStudentHome(); } catch (e) { toast(e.message, true); }
+  };
+}
+async function recordLab(r) {
+  const msg = `실험 결과를 '3. 딥러닝 활용 탐구'에 기록할까요?\n테스트 정확도 ${r.testAcc}% · 테스트 손실값 ${r.testLoss} · 훈련 정확도 ${r.trainAcc}%\n(결과 수치 칸은 덮어쓰고, 실습 과정에는 설정이 추가됩니다. 결과의 의미·한계는 직접 써야 해요.)`;
+  if (!await confirmBox(msg, '기록')) return;
+  const p = S.ws.practice;
+  if (!L(p.tool)) p.tool = '브라우저 딥러닝 실험실(신경망 놀이터)';
+  if (!L(p.data)) p.data = `'${r.dataset}' 모양 점 데이터 200개 (훈련 140개, 테스트 60개), 잡음 ${r.noise}`;
+  p.process = (p.process ? p.process.trim() + '\n' : '') + `[실험] ${r.dataset} 데이터 / 은닉층 ${r.layers}개 × 뉴런 ${r.neurons}개, 활성화 ${r.act}, 학습률 ${r.lr}, ${r.epoch}에포크 → 테스트 정확도 ${r.testAcc}%, 손실 ${r.testLoss}`;
+  p.acc = String(r.testAcc); p.loss = String(r.testLoss); p.otherName = '훈련 정확도(%)'; p.otherVal = String(r.trainAcc);
+  if (!p.status) p.status = 'done'; if (!p.codeMode) p.codeMode = 'self';
+  ['tool', 'data', 'process', 'acc', 'loss', 'otherName', 'otherVal', 'status', 'codeMode'].forEach(k => { const el = $(`[data-p="practice.${k}"]`); if (el) { el.value = p[k]; updCount(el); } });
+  markDirty(); toast('실습 칸에 기록했어요. 결과의 의미와 한계를 써 보세요!');
+  $('[data-p="mean1"]').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function refreshFieldHints(root) {
+  const h = FIELD_HINT[S.ws.field]; if (!h) return;
+  const t = $('[data-hint="tech"]', root); if (t) t.textContent = '예시 기술: ' + h.tech;
+  const p = $('[data-hint="prac"]', root); if (p) p.textContent = '실습 예시: ' + h.prac + ' · 또는 아래 브라우저 실험실';
+  ['s1', 's2', 's3'].forEach(k => { const c = $(`[data-chips="${k}"]`, root); if (c) c.innerHTML = searchChips(k); });
+}
+function updCount(el) {
+  if (el.tagName !== 'TEXTAREA') return;
+  const c = $(`[data-c="${el.dataset.p}"]`); if (c) c.textContent = el.value.replace(/\s/g, '').length + '자 (공백 제외)';
+}
+async function saveWs() {
+  clearTimeout(saveTimer);
+  try { const r = await call('saveWs', { ws: S.ws }); dirty = false; const st = $('#sst'); if (st) st.textContent = '✓ 저장됨 ' + fmtTime(r.saved); }
+  catch (e) { const st = $('#sst'); if (st) st.textContent = '저장 실패 — ' + e.message; toast(e.message, true); }
+}
+window.addEventListener('beforeunload', e => { if (dirty || (S.quiz && S.quiz.active)) { e.preventDefault(); e.returnValue = ''; } });
+
+/* ═════════════ 이해도 평가 ═════════════ */
+function quizIntro() {
+  const st = S.me.settings;
+  $('#app').innerHTML = `<div class="card">
+    <h2>2차시 · 이해도 평가 안내</h2>
+    <ul>
+      <li>내가 1차시에 작성한 활동지 내용을 바탕으로 <b>평가 요소별 2문항씩, 총 8문항</b>이 출제됩니다.</li>
+      <li>문항 유형: 원리-기술 연결하기, 발전 흐름 순서 맞추기(끌어서 정렬), 서술형, 객관식</li>
+      <li>제한 시간은 <b>${st.quizMinutes}분</b>이며, 시간이 끝나면 자동 제출됩니다.</li>
+      <li>평가 요소별로 틀린 문항 1개마다 해당 요소 점수가 <b>한 급간씩</b> 내려갑니다.</li>
+      <li>다른 탭·창으로 이동, 전체화면 해제, 복사·붙여넣기, 새로고침은 <b>이탈로 기록</b>됩니다.</li>
+      <li>이탈이 <b>${st.leaveLimit}회</b> 기록되면 평가가 잠기고, 선생님이 확인 후 해제합니다. 실수로 이탈했다면 손을 들고 선생님께 말하세요.</li>
+      <li>시작하면 활동지는 자동으로 제출되어 더 이상 수정할 수 없습니다.</li>
+    </ul>
+    <label class="switch"><input type="checkbox" id="agree"> 위 내용을 확인했고, 스스로의 힘으로 응시하겠습니다.</label>
+    <div class="row" style="margin-top:14px"><button id="back">돌아가기</button><button class="pri" id="start" disabled>시작하기 (전체화면)</button></div>
+  </div>`;
+  $('#agree').onchange = e => $('#start').disabled = !e.target.checked;
+  $('#back').onclick = renderStudentHome;
+  $('#start').onclick = () => startQuiz(false);
+}
+async function enterFullscreen() {
+  try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) { await document.documentElement.requestFullscreen(); return true; } } catch (e) { }
+  return !!document.fullscreenElement;
+}
+
+const EL_NAME = ['핵심 기술 원리', '발전 흐름·사례', '딥러닝 활용 탐구', '보고서'];
+async function startQuiz(resume) {
+  clearTimers();
+  let fs = false;
+  if (!resume) fs = await enterFullscreen();
+  let d;
+  try { d = await call('startQuiz', { resume: !!resume }); }
+  catch (e) { toast(e.message, true); if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); return renderStudentHome(); }
+  S.quiz = { active: true, q: d.questions, ans: d.answers || {}, touched: {}, deadline: d.deadline, offset: d.now - Date.now(), lock: d.lock, fs, saveT: null };
+  Object.keys(S.quiz.ans).forEach(k => S.quiz.touched[k] = true);
+  setWho(`학번 <b>${esc(S.me.id)}</b> · 남은 시간 <span class="timer" id="timer">--:--</span>`);
+  $('#app').className = '';
+  $('#app').innerHTML = `<div class="quiz">
+    <div class="qprog"><div class="row"><div class="qdots" id="qdots">${d.questions.map((q, i) => `<a href="#q_${q.id}" data-q="${q.id}">${i + 1}</a>`).join('')}</div>
+      <span class="muted" style="margin-left:auto">답한 문항 <b id="qans">0</b>/${d.questions.length} · 이탈 <b id="lcnt">${d.lock.sinceUnlock}</b>/${d.lock.limit}</span>
+      ${fs ? '' : '<button class="sm" id="fsBtn">전체화면</button>'}</div></div>
+    ${d.questions.map((q, i) => questionHtml(q, i)).join('')}
+    <div class="row"><button class="pri" id="qsub" style="margin-left:auto">답안 제출</button></div></div>`;
+  if ($('#fsBtn')) $('#fsBtn').onclick = async () => { S.quiz.fs = await enterFullscreen(); if (S.quiz.fs) $('#fsBtn').remove(); };
+  d.questions.forEach(q => { fillAnswer(q, S.quiz.ans[q.id]); if (q.type === 'order') bindSort(q); });
+  $$('#qdots a').forEach(a => a.onclick = e => { e.preventDefault(); $('#q_' + a.dataset.q).scrollIntoView({ behavior: 'smooth' }); });
+  const quiz = $('.quiz');
+  quiz.addEventListener('input', onAnswer); quiz.addEventListener('change', onAnswer);
+  quiz.addEventListener('click', e => {
+    const b = e.target.closest('.chipset button'); if (!b) return;
+    $$('button', b.parentElement).forEach(x => x.classList.toggle('on', x === b)); onAnswer({ target: b });
+  });
+  $('#qsub').onclick = async () => {
+    const n = answeredCount(), t = S.quiz.q.length;
+    if (await confirmBox((n < t ? `아직 ${t - n}문항에 답하지 않았어요.\n` : '') + '답안을 제출할까요? 제출 후에는 수정할 수 없습니다.', '제출')) submitQuiz();
+  };
+  updateDots();
+  attachGuards();
+  tick(); S.timers.push(setInterval(tick, 1000));
+  S.timers.push(setInterval(pollStatus, 20000));
+  if (d.lock.locked) showLock();
+  if (resume) toast('재접속이 이탈로 기록되었습니다.', true);
+}
+function questionHtml(q, i) {
+  let body = '';
+  if (q.type === 'mc') body = q.options.map((o, k) => `<label class="opt"><input type="radio" name="${q.id}" value="${k}"> <span>${k + 1}) ${esc(o)}</span></label>`).join('');
+  if (q.type === 'match') body = q.items.map((t, k) => `<div class="item"><div>📄 ${esc(t)}</div><div class="chipset" data-q="${q.id}" data-k="${k}">${q.options.map(o => `<button type="button" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`).join('');
+  if (q.type === 'order') body = `<p class="muted" style="margin:0 0 4px">카드를 끌어서 옮기거나 ▲▼ 버튼으로 순서를 바꾸세요. 위가 가장 먼저입니다.</p><ul class="sortlist" data-q="${q.id}">${q.items.map((t, k) => `<li draggable="true" data-k="${k}"><span class="rk"></span><span class="tx">${esc(t)}</span><span class="mv"><button type="button" data-mv="-1">▲</button><button type="button" data-mv="1">▼</button></span></li>`).join('')}</ul>`;
+  if (q.type === 'keyword') body = `<textarea data-q="${q.id}" spellcheck="false" autocomplete="off" placeholder="내 말로 직접 작성하세요" style="min-height:90px"></textarea>`;
+  return `<div class="q" id="q_${q.id}" data-qid="${q.id}"><div class="qn">${i + 1}. <span class="pill">${EL_NAME[q.el]}</span> ${esc(q.prompt)}</div>${body}</div>`;
+}
+function renumber(ul) { $$('li', ul).forEach((li, i) => $('.rk', li).textContent = i + 1); }
+function bindSort(q) {
+  const ul = $(`.sortlist[data-q="${q.id}"]`); let drag = null;
+  renumber(ul);
+  const changed = () => { renumber(ul); S.quiz.touched[q.id] = true; onAnswer({ target: ul }); };
+  ul.addEventListener('dragstart', e => { drag = e.target.closest('li'); drag.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/x-order', '1'); } catch (x) { } });
+  ul.addEventListener('dragend', () => { if (drag) drag.classList.remove('drag'); $$('li', ul).forEach(l => l.classList.remove('over')); drag = null; });
+  ul.addEventListener('dragover', e => { e.preventDefault(); const li = e.target.closest('li'); $$('li', ul).forEach(l => l.classList.toggle('over', l === li && l !== drag)); });
+  ul.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); const li = e.target.closest('li'); if (drag && li && li !== drag) { ul.insertBefore(drag, li); changed(); } });
+  ul.addEventListener('click', e => {
+    const b = e.target.closest('[data-mv]'); if (!b) return;
+    const li = b.closest('li'), dir = +b.dataset.mv;
+    if (dir < 0 && li.previousElementSibling) ul.insertBefore(li, li.previousElementSibling);
+    if (dir > 0 && li.nextElementSibling) ul.insertBefore(li.nextElementSibling, li);
+    changed();
+  });
+}
+function fillAnswer(q, a) {
+  if (a == null) return;
+  const box = $(`#q_${q.id}`);
+  if (q.type === 'mc') { const r = $(`input[value="${a}"]`, box); if (r) r.checked = true; }
+  if (q.type === 'match') $$('.chipset', box).forEach(cs => $$('button', cs).forEach(b => b.classList.toggle('on', b.dataset.v === a[cs.dataset.k])));
+  if (q.type === 'order' && Array.isArray(a) && a.every(x => x)) {
+    const ul = $('.sortlist', box), lis = $$('li', ul);
+    lis.slice().sort((x, y) => Number(a[x.dataset.k]) - Number(a[y.dataset.k])).forEach(li => ul.appendChild(li));
+  }
+  if (q.type === 'keyword') $('textarea', box).value = a;
+}
+function readAnswer(q) {
+  const box = $(`#q_${q.id}`);
+  if (q.type === 'mc') { const r = $('input:checked', box); return r ? Number(r.value) : null; }
+  if (q.type === 'match') return $$('.chipset', box).map(cs => { const b = $('button.on', cs); return b ? b.dataset.v : ''; });
+  if (q.type === 'order') { const r = []; $$('li', box).forEach((li, i) => r[+li.dataset.k] = String(i + 1)); return r; }
+  return $('textarea', box).value;
+}
+function isAnswered(q) {
+  const a = readAnswer(q);
+  if (q.type === 'mc') return a !== null;
+  if (q.type === 'match') return a.every(x => x);
+  if (q.type === 'order') return !!S.quiz.touched[q.id];
+  return a.trim().length > 0;
+}
+function answeredCount() { return S.quiz.q.filter(isAnswered).length; }
+function updateDots() {
+  if (!S.quiz) return;
+  S.quiz.q.forEach(q => { const ok = isAnswered(q); $(`#qdots a[data-q="${q.id}"]`).classList.toggle('ans', ok); $(`#q_${q.id}`).classList.toggle('answered', ok); });
+  $('#qans').textContent = answeredCount();
+}
+function onAnswer() {
+  if (!S.quiz) return;
+  S.quiz.q.forEach(q => S.quiz.ans[q.id] = readAnswer(q));
+  updateDots();
+  clearTimeout(S.quiz.saveT);
+  S.quiz.saveT = setTimeout(() => call('saveAnswers', { answers: S.quiz.ans }).then(r => { if (r.autoSubmitted) afterSubmit(); }).catch(e => toast(e.message, true)), 1500);
+}
+function tick() {
+  if (!S.quiz) return;
+  const left = S.quiz.deadline - (Date.now() + S.quiz.offset);
+  const el = $('#timer'); if (!el) return;
+  const s = Math.max(0, Math.floor(left / 1000));
+  el.textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  el.classList.toggle('low', s < 120);
+  if (left <= 0 && S.quiz.active && !S.quiz.submitting) { toast('시간이 끝나 자동 제출합니다.'); submitQuiz(); }
+}
+async function pollStatus() {
+  if (!S.quiz || !S.quiz.active) return;
+  try {
+    const r = await call('quizStatus');
+    if (r.status === 'submitted') return afterSubmit();
+    S.quiz.deadline = r.deadline; S.quiz.offset = r.now - Date.now();
+    updateLock(r.lock);
+  } catch (e) { }
+}
+async function submitQuiz() {
+  if (!S.quiz || S.quiz.submitting) return;
+  S.quiz.submitting = true;
+  S.quiz.q.forEach(q => S.quiz.ans[q.id] = readAnswer(q));
+  try { await call('submitQuiz', { answers: S.quiz.ans }); afterSubmit(); }
+  catch (e) { S.quiz.submitting = false; toast(e.message, true); }
+}
+function afterSubmit() {
+  if (!S.quiz) return;
+  S.quiz.active = false; S.quiz = null; detachGuards(); clearTimers(); clearInterval(lockPoll);
+  $('#layer').innerHTML = '';
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
+  confetti(); toast('제출되었습니다. 수고했어요!'); renderStudentHome();
+}
+
+/* ── 이탈 감지 ── */
+let lastLeave = 0, guardsOn = false;
+const G = {
+  vis: () => { if (document.hidden) leave('탭 전환·창 최소화'); },
+  blur: () => setTimeout(() => { if (!document.hasFocus() && !document.hidden) leave('다른 창 클릭(포커스 이탈)'); }, 250),
+  fs: () => { if (S.quiz && S.quiz.fs && !document.fullscreenElement) { leave('전체화면 해제'); S.quiz.fs = false; } },
+  copy: e => { e.preventDefault(); report('복사 시도'); },
+  cut: e => { e.preventDefault(); report('잘라내기 시도'); },
+  paste: e => { e.preventDefault(); report('붙여넣기 시도'); },
+  drop: e => { if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes('text/x-order')) return; e.preventDefault(); report('끌어다 놓기 시도'); },
+  ctx: e => e.preventDefault(),
+  key: e => {
+    const k = (e.key || '').toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    if (k === 'f12' || (mod && e.shiftKey && ['i', 'j', 'c'].includes(k))) { e.preventDefault(); if (e.type === 'keydown') report('개발자 도구 시도'); return; }
+    if (mod && ['a', 'p', 's', 'u', 'f', 'g', 'h', 'n', 't'].includes(k)) e.preventDefault();
+    if (k === 'printscreen' && e.type === 'keyup') report('화면 캡처 시도');
+  }
+};
+function attachGuards() {
+  if (guardsOn) return; guardsOn = true;
+  document.addEventListener('visibilitychange', G.vis); window.addEventListener('blur', G.blur);
+  document.addEventListener('fullscreenchange', G.fs);
+  ['copy', 'cut', 'paste', 'drop'].forEach(t => document.addEventListener(t, G[t], true));
+  document.addEventListener('contextmenu', G.ctx, true); document.addEventListener('keydown', G.key, true); document.addEventListener('keyup', G.key, true);
+}
+function detachGuards() {
+  if (!guardsOn) return; guardsOn = false;
+  document.removeEventListener('visibilitychange', G.vis); window.removeEventListener('blur', G.blur);
+  document.removeEventListener('fullscreenchange', G.fs);
+  ['copy', 'cut', 'paste', 'drop'].forEach(t => document.removeEventListener(t, G[t], true));
+  document.removeEventListener('contextmenu', G.ctx, true); document.removeEventListener('keydown', G.key, true); document.removeEventListener('keyup', G.key, true);
+}
+function leave(type) { const n = Date.now(); if (n - lastLeave < 2500) return; lastLeave = n; report(type); }
+async function report(type) {
+  if (!S.quiz || !S.quiz.active || S.quiz.submitting) return;
+  try {
+    const r = await call('quizEvent', { type });
+    if (r.ignored) return;
+    updateLock(r);
+    if (!r.locked) warnModal(type, r);
+  } catch (e) { }
+}
+function warnModal(type, r) {
+  $$('#layer .overlay.warn').forEach(x => x.remove());
+  const o = modal(`<div class="lockicon">⚠️</div><h2>이탈이 감지되었습니다</h2><p><b>${esc(type)}</b><br>이탈 기록 ${r.sinceUnlock} / ${r.limit}회 — ${r.limit}회가 되면 평가가 잠깁니다.</p><p class="muted">실수였다면 선생님께 알리세요. 선생님이 확인 후 인정 처리할 수 있습니다.</p><button class="pri" id="wok">계속 응시</button>`);
+  o.classList.add('warn');
+  $('#wok', o).onclick = async () => { o.remove(); if (S.quiz && !document.fullscreenElement) S.quiz.fs = await enterFullscreen(); };
+}
+function updateLock(l) {
+  if (!S.quiz) return;
+  S.quiz.lock = l; const c = $('#lcnt'); if (c) c.textContent = l.sinceUnlock;
+  if (l.locked) showLock(); else hideLock();
+}
+let lockPoll = null;
+function showLock() {
+  if ($('#lockOv')) return;
+  $$('#layer .overlay.warn').forEach(x => x.remove());
+  const o = modal(`<div class="lockicon">🔒</div><h2>평가가 잠겼습니다</h2>
+    <p>이탈이 ${S.quiz.lock.limit}회 기록되었습니다.<br><b>손을 들어 선생님께 알리세요.</b></p>
+    <p class="muted">선생님이 교사 화면에서 해제하거나, 이 자리에서 교사 비밀번호로 해제할 수 있습니다. 잠긴 동안에도 시간은 흐릅니다.</p>
+    <div style="text-align:left;border-top:1px solid var(--line);padding-top:10px;margin-top:10px">
+      <label class="f">교사 비밀번호 (선생님 입력)</label><input type="password" id="ulpw">
+      <label class="switch" style="margin:6px 0"><input type="checkbox" id="ulex" checked> 마지막 이탈을 실수로 인정(횟수에서 제외)</label>
+      <button class="pri" id="ulgo" style="width:100%">잠금 해제</button></div>`);
+  o.id = 'lockOv';
+  $('#ulgo', o).onclick = async () => {
+    try { const r = await call('unlockOnDevice', { password: $('#ulpw', o).value, excuseLast: $('#ulex', o).checked }); updateLock(r); toast('잠금이 해제되었습니다.'); }
+    catch (e) { toast(e.message, true); }
+  };
+  clearInterval(lockPoll); lockPoll = setInterval(pollStatus, 5000);
+}
+function hideLock() { const o = $('#lockOv'); if (o) { o.remove(); clearInterval(lockPoll); enterFullscreen().then(v => { if (S.quiz) S.quiz.fs = v; }); } }
+
+/* ═════════════ 교사 화면 ═════════════ */
+const T = { data: null, filter: '', auto: true };
+async function renderTeacher() {
+  clearTimers();
+  setWho(`교사 <button class="sm" id="lo">로그아웃</button>`); $('#lo').onclick = logout;
+  $('#app').className = 'wide';
+  $('#app').innerHTML = `<div class="card" id="setCard"></div>
+    <div class="card" id="liveCard"></div>
+    <div class="card"><div class="charts"><div class="chart" id="chHist"></div><div class="chart" id="chEl"></div></div></div>
+    <div class="card"><div class="row" style="margin-bottom:8px">
+      <h2 style="margin:0">학생별 점수 현황</h2>
+      <input type="text" id="flt" placeholder="학번 검색 (예: 23 → 2반 3…)" style="width:220px;margin-left:12px" value="${esc(T.filter)}">
+      <label class="switch"><input type="checkbox" id="autoR" ${T.auto ? 'checked' : ''}> 15초 자동 새로고침</label>
+      <span style="margin-left:auto" class="row"><button id="rf">새로고침</button><button id="csv">CSV 내려받기</button>${DEMO ? '' : '<button id="sheetOut">점수표 시트에 저장</button>'}</span></div>
+      <div class="legend"><span class="sc"><span class="a">가 = 가채점(자동)</span></span><span class="sc"><span class="r">재 = 교사 재검</span></span><span>이해 = 이해도 평가 정답 수</span><span class="sc"><span class="d">감 = 이해도 감점(급간 하향)</span></span><span><b>= 최종</b></span></div>
+      <div class="tblwrap" id="tbl">불러오는 중…</div></div>`;
+  $('#flt').oninput = e => { T.filter = e.target.value.trim(); drawTable(); };
+  $('#autoR').onchange = e => { T.auto = e.target.checked; };
+  $('#rf').onclick = loadTeacher;
+  $('#csv').onclick = downloadCsv;
+  if ($('#sheetOut')) $('#sheetOut').onclick = async () => { try { await call('tScoreSheet'); toast('구글 시트 「점수표」 탭에 저장했습니다.'); } catch (e) { toast(e.message, true); } };
+  S.timers.push(setInterval(() => { if (T.auto && !$('#detailOv')) loadTeacher(); }, 15000));
+  await loadTeacher();
+}
+async function loadTeacher() {
+  try { T.data = await call('tList'); } catch (e) { toast(e.message, true); if (/로그인/.test(e.message)) logout(); return; }
+  drawSettings(); drawLive(); drawCharts(); drawTable();
+}
+function drawSettings() {
+  const st = T.data.settings, list = T.data.students;
+  const c = list.reduce((a, s) => { a.ws += s.wsSubmitted ? 1 : 0; a.ing += s.quizStatus === 'inprogress' ? 1 : 0; a.done += s.quizStatus === 'submitted' ? 1 : 0; a.lock += s.locked ? 1 : 0; return a; }, { ws: 0, ing: 0, done: 0, lock: 0 });
+  const avg = list.length ? (list.reduce((a, s) => a + s.score.totals.final, 0) / list.length).toFixed(1) : '-';
+  $('#setCard').innerHTML = `<div class="row" style="gap:18px">
+    <h2 style="margin:0">평가 운영</h2>
+    <label class="switch"><input type="checkbox" data-s="wsOpen" ${st.wsOpen ? 'checked' : ''}> 1차시 활동지 작성 열기</label>
+    <label class="switch"><input type="checkbox" data-s="quizOpen" ${st.quizOpen ? 'checked' : ''}> 2차시 이해도 평가 열기</label>
+    <label class="switch">제한 시간 <input type="number" data-s="quizMinutes" value="${st.quizMinutes}" style="width:70px">분</label>
+    <label class="switch">이탈 허용 <input type="number" data-s="leaveLimit" value="${st.leaveLimit}" style="width:60px">회</label>
+    <label class="switch">서술형 핵심어 <input type="number" data-s="keywordMinHits" value="${st.keywordMinHits}" style="width:60px">개 이상 정답</label>
+    <label class="switch"><input type="checkbox" data-s="showQuizResult" ${st.showQuizResult ? 'checked' : ''}> 학생에게 이해도 결과 공개</label>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="v">${list.length}</div><div class="k">접속 학생</div></div>
+    <div class="kpi"><div class="v">${c.ws}</div><div class="k">활동지 제출</div></div>
+    <div class="kpi"><div class="v">${c.ing}</div><div class="k">이해도 응시 중</div></div>
+    <div class="kpi"><div class="v">${c.done}</div><div class="k">이해도 제출</div></div>
+    <div class="kpi ${c.lock ? 'alert' : ''}"><div class="v">${c.lock}</div><div class="k">🔒 잠김</div></div>
+    <div class="kpi"><div class="v">${avg}</div><div class="k">평균 최종 점수</div></div>
+  </div>
+  <p class="muted" style="margin:8px 0 0">활동지가 없는 학생은 기본 점수 ${T.data.baseScore}점</p>`;
+  $$('[data-s]', $('#setCard')).forEach(el => el.onchange = async () => {
+    const v = el.type === 'checkbox' ? el.checked : Number(el.value);
+    try { await call('tSettings', { settings: { [el.dataset.s]: v } }); toast('설정 저장됨'); loadTeacher(); } catch (e) { toast(e.message, true); }
+  });
+}
+function drawLive() {
+  const now = T.data.now, list = T.data.students.filter(s => s.quizStatus === 'inprogress' || s.locked);
+  $('#liveCard').innerHTML = `<h2>📡 실시간 응시 현황 <span class="muted">(응시 중 ${list.length}명)</span></h2>
+    ${list.length ? `<div class="live">${list.map(s => {
+      const left = s.deadline ? Math.max(0, Math.round((s.deadline - now) / 60000)) : '-';
+      const pct = s.totalQ ? Math.round(s.answered / s.totalQ * 100) : 0;
+      return `<div class="st ${s.locked ? 'lock' : ''}" data-id="${esc(s.id)}"><b>${esc(s.id)}</b> ${s.locked ? '<span class="pill bad">🔒 잠김</span>' : ''}
+        <div class="muted">답 ${s.answered}/${s.totalQ} · 남은 ${left}분 · 이탈 ${s.score.leaves}</div><div class="pbar"><i style="width:${pct}%"></i></div></div>`;
+    }).join('')}</div>` : '<p class="muted">지금 응시 중인 학생이 없습니다.</p>'}`;
+  $$('#liveCard .st').forEach(x => x.onclick = () => openDetail(x.dataset.id));
+}
+/* 차트: 막대만 사용, 한 축, 마우스 올리면 값 표시 */
+function chartTip(root) {
+  let tip = $('.tip', root); if (!tip) { tip = document.createElement('div'); tip.className = 'tip hidden'; root.appendChild(tip); }
+  $$('[data-tip]', root).forEach(r => {
+    r.onmousemove = e => { tip.textContent = r.dataset.tip; tip.style.left = e.clientX + 12 + 'px'; tip.style.top = e.clientY - 30 + 'px'; tip.classList.remove('hidden'); };
+    r.onmouseleave = () => tip.classList.add('hidden');
+  });
+}
+function drawCharts() {
+  const list = T.data.students, rb = T.data.rubric;
+  // ① 최종 점수 분포
+  const bins = [[30, 49], [50, 59], [60, 69], [70, 79], [80, 89], [90, 100]];
+  const cnt = bins.map(([a, b]) => list.filter(s => s.score.totals.final >= a && s.score.totals.final <= b).length);
+  const W = 460, H = 220, Lm = 30, B = 28, Tm = 16, mx = Math.max(1, ...cnt), bw = (W - Lm - 10) / bins.length;
+  const yT = Math.max(1, Math.ceil(mx / 4));
+  let g = '';
+  for (let v = 0; v <= mx; v += yT) { const y = H - B - (H - B - Tm) * v / mx; g += `<line x1="${Lm}" x2="${W - 6}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${Lm - 6}" y="${y + 4}" font-size="11" text-anchor="end" fill="#5b6474">${v}</text>`; }
+  const bars = cnt.map((c, i) => { const h = (H - B - Tm) * c / mx, x = Lm + i * bw + 5, y = H - B - h, w = bw - 10, r = Math.min(4, h);
+    return `<path d="M${x},${H - B} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${H - B} Z" fill="var(--s1)" data-tip="${bins[i][0]}~${bins[i][1]}점: ${c}명"/>
+      ${c ? `<text x="${x + w / 2}" y="${y - 4}" font-size="11" text-anchor="middle" fill="#1d2433">${c}</text>` : ''}
+      <text x="${x + w / 2}" y="${H - 10}" font-size="11" text-anchor="middle" fill="#5b6474">${bins[i][0]}~${bins[i][1] === 100 ? 100 : bins[i][1]}</text>`; }).join('');
+  $('#chHist').innerHTML = `<h3 style="margin-top:0">최종 점수 분포 <span class="muted">(${list.length}명)</span></h3>
+    <svg viewBox="0 0 ${W} ${H}">${g}<line x1="${Lm}" x2="${W - 6}" y1="${H - B}" y2="${H - B}" stroke="var(--axis)"/>${bars}</svg>`;
+  // ② 평가 요소별 평균 (만점 대비 %) — 가채점 vs 최종
+  const avgPct = (e, k) => list.length ? list.reduce((a, s) => a + s.score.elements[e][k], 0) / list.length / rb[e].max * 100 : 0;
+  const rows = rb.map((r, e) => ({ n: r.name, a: avgPct(e, 'auto'), f: avgPct(e, 'final') }));
+  const H2 = 220, gw = (W - Lm - 10) / rows.length, bw2 = Math.min(28, gw / 2 - 8);
+  let g2 = '';
+  [0, 25, 50, 75, 100].forEach(v => { const y = H2 - B - (H2 - B - Tm) * v / 100; g2 += `<line x1="${Lm}" x2="${W - 6}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${Lm - 6}" y="${y + 4}" font-size="11" text-anchor="end" fill="#5b6474">${v}</text>`; });
+  const bar2 = (x, v, col, tip) => { const h = (H2 - B - Tm) * v / 100, y = H2 - B - h, r = Math.min(4, h);
+    return `<path d="M${x},${H2 - B} V${y + r} Q${x},${y} ${x + r},${y} H${x + bw2 - r} Q${x + bw2},${y} ${x + bw2},${y + r} V${H2 - B} Z" fill="${col}" data-tip="${tip}"/>`; };
+  const b2 = rows.map((r, i) => { const cx = Lm + i * gw + gw / 2;
+    return bar2(cx - bw2 - 1, r.a, 'var(--s1)', `${r.n} 가채점 평균 ${r.a.toFixed(0)}%`) + bar2(cx + 1, r.f, 'var(--s2)', `${r.n} 최종 평균 ${r.f.toFixed(0)}%`) +
+      `<text x="${cx}" y="${H2 - 10}" font-size="11" text-anchor="middle" fill="#5b6474">${esc(r.n.split(' ')[0] + ' ' + (r.n.split(' ')[1] || ''))}</text>`; }).join('');
+  $('#chEl').innerHTML = `<h3 style="margin-top:0">평가 요소별 평균 (만점 대비 %)</h3>
+    <div class="legend"><span><i style="background:var(--s1)"></i>가채점</span><span><i style="background:var(--s2)"></i>최종(이해도 감점 반영)</span></div>
+    <svg viewBox="0 0 ${W} ${H2}">${g2}<line x1="${Lm}" x2="${W - 6}" y1="${H2 - B}" y2="${H2 - B}" stroke="var(--axis)"/>${b2}</svg>`;
+  chartTip($('#chHist')); chartTip($('#chEl'));
+}
+function scoreCell(e) {
+  return `<div class="sc"><span class="a">가 ${e.auto}</span>${e.review != null ? ` · <span class="r">재 ${e.review}</span>` : ''}<br>
+    ${e.quiz != null ? `이해 ${e.quiz}${e.deduct ? ` <span class="d">감 −${e.deduct}</span>` : ''}` : '<span class="a">이해 -</span>'}<br><span class="f">= ${e.final}</span></div>`;
+}
+const FIELD_SHORT = { cv: '비전', nlp: '자연어', speech: '음성' };
+function drawTable() {
+  const rb = T.data.rubric;
+  let rows = T.data.students;
+  if (T.filter) rows = rows.filter(s => s.id.includes(T.filter));
+  const qs = s => s.locked ? '<span class="pill bad">🔒 잠김</span>' : { none: '<span class="pill">미응시</span>', inprogress: '<span class="pill warn">응시 중</span>', submitted: '<span class="pill ok">제출</span>' }[s.quizStatus];
+  $('#tbl').innerHTML = rows.length ? `<table class="score"><thead><tr>
+    <th>학번</th><th>분야</th><th>활동지</th><th>이해도</th><th>이탈</th>
+    ${rb.map(r => `<th>${esc(r.name)}<br><span class="muted">${r.max}점 (${r.levels.join('/')})</span></th>`).join('')}
+    <th>가채점<br>총점</th><th>재검<br>총점</th><th>이해도<br>감점</th><th>최종</th></tr></thead><tbody>
+    ${rows.map(s => `<tr class="click" data-id="${esc(s.id)}">
+      <td><b>${esc(s.id)}</b></td><td>${esc(FIELD_SHORT[s.field] || '-')}</td>
+      <td>${s.wsSubmitted ? '<span class="pill ok">제출</span>' : s.wsSaved ? '<span class="pill warn">작성 중</span>' : '<span class="pill">없음</span>'}</td>
+      <td>${qs(s)}</td><td>${s.score.leaves ? `<b style="color:var(--bad)">${s.score.leaves}</b>` : 0}${s.score.leavesAll > s.score.leaves ? `<br><span class="muted">(+${s.score.leavesAll - s.score.leaves} 인정)</span>` : ''}</td>
+      ${s.score.elements.map(e => `<td>${scoreCell(e)}</td>`).join('')}
+      <td>${s.score.totals.auto}</td><td style="color:var(--rev);font-weight:700">${s.score.totals.review}</td>
+      <td style="color:var(--bad);font-weight:700">${s.score.totals.deduct ? '−' + s.score.totals.deduct : 0}</td>
+      <td style="font-weight:800;font-size:15px">${s.score.totals.final}${s.score.baseApplied ? '<br><span class="muted">기본점수</span>' : ''}</td></tr>`).join('')}
+    </tbody></table>` : '<p style="padding:16px">아직 접속한 학생이 없습니다.</p>';
+  $$('#tbl tr.click').forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));
+}
+function downloadCsv() {
+  const rb = T.data.rubric, H = ['학번', '분야', '활동지', '이해도평가', '이탈(인정제외)'];
+  rb.forEach(r => H.push(r.name + ' 가채점', r.name + ' 재검', r.name + ' 이해도', r.name + ' 감점', r.name + ' 최종'));
+  H.push('가채점 총점', '재검 총점', '이해도 감점', '최종 점수', '교사 메모');
+  const Ls = [H];
+  T.data.students.forEach(s => {
+    const r = [s.id, s.field || '', s.wsSubmitted ? '제출' : '미제출', s.quizStatus, s.score.leaves];
+    s.score.elements.forEach(e => r.push(e.auto, e.review == null ? '' : e.review, e.quiz || '', e.deduct ? -e.deduct : 0, e.final));
+    r.push(s.score.totals.auto, s.score.totals.review, -s.score.totals.deduct, s.score.totals.final, s.memo || '');
+    Ls.push(r);
+  });
+  const csv = '﻿' + Ls.map(r => r.map(v => { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v) && isNaN(Number(v))) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',')).join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = '딥러닝수행평가_점수_' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
+}
+
+async function openDetail(id) {
+  let d;
+  try { d = await call('tDetail', { id }); } catch (e) { return toast(e.message, true); }
+  $$('#detailOv').forEach(x => x.remove());
+  const rb = T.data.rubric, sc = d.score, q = d.quiz || {}, rv = (d.review && d.review.levels) || [null, null, null, null];
+  const o = modal(`<div class="detail">
+    <div class="row"><h2 style="margin:0">학번 ${esc(d.id)}</h2>
+      <span class="pill">${esc((d.fields || {})[d.ws && d.ws.field] || '분야 미선택')}</span>
+      <span class="muted">${esc(d.ws && d.ws.topic)}</span>
+      <button style="margin-left:auto" id="dx">닫기 ✕</button></div>
+
+    <h3>점수 산출</h3>
+    <table><thead><tr><th>평가 요소</th><th>가채점(자동)</th><th>교사 재검</th><th>이해도 평가</th><th>이해도 감점</th><th>최종</th></tr></thead><tbody>
+    ${rb.map((r, e) => { const x = sc.elements[e]; return `<tr>
+      <td class="l"><b>${esc(r.name)}</b> (${r.max})<ul class="reasons">${sc.autoReasons[e].map(t => `<li>${esc(t)}</li>`).join('')}</ul></td>
+      <td>${x.auto}</td>
+      <td><select data-rv="${e}" style="width:auto"><option value="">가채점 유지</option>${r.levels.map((lv, k) => `<option value="${k}" ${rv[e] === k ? 'selected' : ''}>${lv}점</option>`).join('')}</select>
+        <div class="muted" style="font-size:12px;max-width:260px;text-align:left" data-rvd="${e}"></div></td>
+      <td>${x.quiz != null ? x.quiz : '-'}</td>
+      <td class="${x.deduct ? 'bad-t' : ''}">${x.deduct ? `−${x.deduct}<br><span class="muted">(${x.deductLevels}급간↓)</span>` : 0}</td>
+      <td><b style="font-size:16px">${x.final}</b></td></tr>`; }).join('')}
+    <tr><th>합계</th><th>${sc.totals.auto}</th><th style="color:var(--rev)">${sc.totals.review}</th><th></th><th class="bad-t">${sc.totals.deduct ? '−' + sc.totals.deduct : 0}</th><th style="font-size:17px">${sc.totals.final}</th></tr>
+    </tbody></table>
+    ${sc.baseApplied ? `<p class="muted">활동지가 없어 기본 점수 ${T.data.baseScore}점이 적용되었습니다. 재검 점수를 입력하면 그 점수로 계산합니다.</p>` : ''}
+    <p class="muted">감점 규칙: 이해도 평가에서 요소별 틀린 문항 1개당 해당 요소 점수를 한 급간 내립니다(최하 급간 아래로는 내려가지 않음). 재검 점수가 있으면 재검 점수에서 내립니다.</p>
+    <label class="f">교사 메모 (발표 평가 근거 등)</label><textarea id="memo">${esc((d.review && d.review.memo) || '')}</textarea>
+    <div class="row" style="margin-top:8px"><button class="pri" id="saveRv">재검 점수·메모 저장</button></div>
+
+    <h3>이해도 평가 ${({ none: '<span class="pill">미응시</span>', inprogress: '<span class="pill warn">응시 중</span>', submitted: '<span class="pill ok">제출</span>' })[q.status || 'none']} ${q.locked ? '<span class="pill bad">🔒 잠김</span>' : ''}</h3>
+    <p class="muted">시작 ${fmtTime(q.startedAt)} · 마감 ${fmtTime(q.deadline)} · 제출 ${fmtTime(q.submittedAt)}${q.unlocks ? ` · 잠금 해제 ${q.unlocks}회` : ''}</p>
+    <div class="row">
+      ${q.locked ? '<button class="pri" data-act="tUnlock">잠금 해제</button>' : ''}
+      ${q.status === 'inprogress' ? '<button data-act="tAddTime">시간 +5분</button><button data-act="tForceSubmit">강제 제출</button>' : ''}
+      ${q.status && q.status !== 'none' ? '<button class="danger" data-act="tResetQuiz">응시 초기화(재응시)</button>' : ''}
+      ${(!q.status || q.status === 'none') && d.wsSubmitted ? '<button data-act="tReopenWs">활동지 제출 취소(다시 수정 허용)</button>' : ''}
+      <button data-act="tResetPin">학생 비밀번호 초기화</button>
+    </div>
+    ${(q.questions || []).map((x, i) => quizReview(x, i, d)).join('')}
+
+    <h3>이탈 기록 (${sc.leaves}회 반영 / 전체 ${sc.leavesAll}회)</h3>
+    ${(d.events || []).length ? `<table><thead><tr><th>시각</th><th>유형</th><th>실수 인정(횟수 제외)</th></tr></thead><tbody>
+      ${d.events.map((ev, i) => `<tr><td>${fmtTime(ev.t)}</td><td class="l">${esc(ev.type)}${ev.note ? ` <span class="muted">(${esc(ev.note)})</span>` : ''}</td>
+      <td><label class="switch" style="justify-content:center"><input type="checkbox" data-ex="${i}" ${ev.excused ? 'checked' : ''}> 인정</label></td></tr>`).join('')}</tbody></table>`
+      : '<p class="muted">기록 없음</p>'}
+    <p class="muted">이탈 기록은 점수에 직접 반영되지 않으며, 잠금 판단과 교사 확인용입니다. 인정 처리한 기록은 횟수에서 빠집니다.</p>
+
+    <h3>활동지 원문 ${d.wsSubmitted ? '<span class="pill ok">제출</span>' : ''} <span class="muted">마지막 저장 ${fmtTime(d.wsSaved)}</span></h3>
+    <div id="wsView" data-ro="1" style="background:var(--bg);padding:10px;border-radius:10px"></div>
+  </div>`, { big: true });
+  o.id = 'detailOv';
+  const keep = S.ws; S.ws = d.ws;
+  const wv = $('#wsView', o); wv.innerHTML = d.ws ? worksheetHtml(true) : '없음';
+  if (d.ws) { drawTimeline(wv); drawVenn(wv); }
+  S.ws = keep;
+  const close = () => { o.remove(); loadTeacher(); };
+  $('#dx', o).onclick = close;
+  o.addEventListener('click', e => { if (e.target === o) close(); });
+  const showRvDesc = () => $$('[data-rv]', o).forEach(sel => { const e = +sel.dataset.rv; $(`[data-rvd="${e}"]`, o).textContent = sel.value === '' ? '' : rb[e].desc[+sel.value]; });
+  $$('[data-rv]', o).forEach(sel => sel.onchange = showRvDesc); showRvDesc();
+  $('#saveRv', o).onclick = async () => {
+    const levels = $$('[data-rv]', o).map(s => s.value === '' ? null : Number(s.value));
+    try { await call('tReview', { id, levels, memo: $('#memo', o).value }); toast('저장했습니다.'); openDetail(id); } catch (e) { toast(e.message, true); }
+  };
+  const ACT_MSG = { tResetQuiz: '이해도 평가를 초기화하면 이 학생은 새 문항으로 다시 응시합니다(기존 기록은 이력으로 보관). 진행할까요?', tForceSubmit: '현재까지의 답으로 제출 처리할까요?', tResetPin: '학생 비밀번호를 초기화할까요? 학생이 다음 로그인 때 입력하는 번호가 새 비밀번호가 됩니다.', tReopenWs: '활동지 제출을 취소하고 다시 수정할 수 있게 할까요?' };
+  $$('[data-act]', o).forEach(b => b.onclick = async () => {
+    const a = b.dataset.act;
+    if (ACT_MSG[a] && !await confirmBox(ACT_MSG[a])) return;
+    try { await call(a, { id, minutes: 5 }); toast('처리했습니다.'); openDetail(id); } catch (e) { toast(e.message, true); }
+  });
+  $$('[data-ex]', o).forEach(cb => cb.onchange = async () => {
+    try { await call('tExcuse', { id, index: +cb.dataset.ex, excused: cb.checked, note: cb.checked ? '교사 인정' : '' }); openDetail(id); } catch (e) { toast(e.message, true); }
+  });
+  $$('[data-ov]', o).forEach(sel => sel.onchange = async () => {
+    const v = sel.value === '' ? null : sel.value === '1';
+    try { await call('tOverride', { id, qid: sel.dataset.ov, value: v }); openDetail(id); } catch (e) { toast(e.message, true); }
+  });
+}
+function quizReview(q, i, d) {
+  const a = (d.answers || {})[q.id], res = ((d.quiz || {}).results || {})[q.id], ov = ((d.quiz || {}).overrides || {})[q.id];
+  const submitted = (d.quiz || {}).status === 'submitted';
+  const final = d.score.quizOk[q.id];
+  const picked = a !== null && a !== undefined && a !== '' ? Number(a) : -1;
+  let body = '';
+  if (q.type === 'mc') body = q.options.map((op, k) => `<div>${k === q.key ? '✅' : (picked === k ? '❌' : '▫️')} ${k + 1}) ${esc(op)} ${picked === k ? '<b>← 학생 선택</b>' : ''}</div>`).join('');
+  if (q.type === 'match') body = q.items.map((t, k) => `<div class="ans" style="margin:4px 0">${esc(t)}<br>→ 학생: <b class="${(a || [])[k] === q.key[k] ? 'ok-t' : 'bad-t'}">${esc((a || [])[k] || '미선택')}</b> / 정답: ${esc(q.key[k])}</div>`).join('');
+  if (q.type === 'order') body = q.items.map((t, k) => ({ t, k, r: Number((a || [])[k]) || 99 })).sort((x, y) => x.r - y.r).map(x => `<div>${x.r === 99 ? '-' : x.r}번째 · ${esc(x.t)} <span class="muted">(연도 ${esc(q.key[x.k])})</span></div>`).join('');
+  if (q.type === 'keyword') body = `<div class="ans">${esc(a || '(무응답)')}</div>`;
+  return `<div class="q" style="margin-top:8px"><div class="qn">${i + 1}. <span class="pill">${EL_NAME[q.el]}</span> <span class="pill">${{ mc: '객관식', match: '원리-기술 연결', order: '순서 배열', keyword: '서술형(핵심어 자동채점)' }[q.type]}</span> ${esc(q.prompt)}</div>
+    ${body}
+    ${submitted ? `<div class="row" style="margin-top:8px">자동채점: ${res && res.ok ? '<span class="ok-t">정답</span>' : '<span class="bad-t">오답</span>'} ${res && res.detail ? `<span class="muted">${esc(res.detail)}</span>` : ''}
+      <span style="margin-left:auto">교사 판정
+      <select data-ov="${q.id}" style="width:auto"><option value="" ${ov == null ? 'selected' : ''}>자동채점 따름</option><option value="1" ${ov === true ? 'selected' : ''}>정답 처리</option><option value="0" ${ov === false ? 'selected' : ''}>오답 처리</option></select>
+      → ${final ? '<span class="ok-t">정답</span>' : '<span class="bad-t">오답</span>'}</span></div>` : ''}</div>`;
+}
+
+boot();
