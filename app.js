@@ -242,8 +242,13 @@ function searchChips(key) {
 function rubricGuide(e) { const rb = S.cfg.rubric[e]; return `<div class="guide"><b>만점(${rb.max}점) 기준</b> ${esc(rb.desc[0])}</div>`; }
 function getPath(o, p) { const v = p.split('.').reduce((a, k) => a == null ? '' : a[k], o); return v == null ? '' : v; }
 function setPath(o, p, v) { const ks = p.split('.'); let a = o; ks.slice(0, -1).forEach(k => a = a[k]); a[ks[ks.length - 1]] = v; }
+let PRINT = false;
 function F(path, label, opt = {}) {
   const v = getPath(S.ws, path), ro = opt.ro ? 'disabled' : '';
+  if (PRINT) {
+    let t = v; if (opt.sel) { const hit = opt.sel.find(([k]) => k === v); t = hit ? hit[1] : ''; }
+    return `${label ? `<label class="f">${esc(label)}</label>` : ''}<div class="pv${opt.ta ? ' ta' : ''}">${esc(t) || '&nbsp;'}</div>`;
+  }
   const ph = opt.ph ? `placeholder="${esc(opt.ph)}"` : '';
   const lab = label ? `<label class="f">${esc(label)}</label>` : '';
   if (opt.ta) return `${lab}<textarea data-p="${path}" ${ro} ${ph} style="${opt.h ? 'min-height:' + opt.h + 'px' : ''}">${esc(v)}</textarea>${opt.ro ? '' : `<div class="cnt" data-c="${path}"></div>`}`;
@@ -305,7 +310,7 @@ function worksheetHtml(ro) {
     ${rubricGuide(1)}
     ${ro ? '' : `<div data-chips="s2">${searchChips('s2')}</div>`}
     <div class="box"><div class="t">발전 흐름 (연도를 넣으면 타임라인에 바로 표시돼요)</div>
-      <div class="tl" data-tl></div><div data-tlwarn></div>
+      <div class="tl2" data-tl></div><div data-tlwarn></div>
       ${[0, 1, 2, 3, 4].map(i => `<div class="grid3" style="grid-template-columns:110px 1fr 1fr">
         <div>${F(`timeline.${i}.year`, i ? '' : '연도', o({ ph: '예) 2012' }))}</div>
         <div>${F(`timeline.${i}.event`, i ? '' : '사건·기술', o())}</div>
@@ -363,17 +368,49 @@ function worksheetHtml(ro) {
 }
 
 /* 시각 요소: 타임라인 · 벤 다이어그램 */
+/* 기술 발전 타임라인 그림 (SVG) — 연도순 정렬, 위·아래 번갈아 카드 배치 */
+function timelineSvg(timeline) {
+  const ev = timeline.map(t => ({ y: parseInt(t.year, 10), e: String(t.event || '').trim(), m: String(t.meaning || '').trim() }))
+    .filter(t => !isNaN(t.y) && t.e).sort((a, b) => a.y - b.y);
+  const W = 680;
+  if (!ev.length) return `<svg viewBox="0 0 ${W} 80" class="tlsvg"><line x1="20" y1="40" x2="${W - 20}" y2="40" stroke="#cfd6e6" stroke-width="3"/><text x="${W / 2}" y="68" text-anchor="middle" font-size="13" fill="#5b6474">연도와 사건을 입력하면 타임라인이 그려져요.</text></svg>`;
+  const n = ev.length, step = n > 1 ? (W - 160) / (n - 1) : 0, cw = Math.min(170, n > 1 ? step * 2 - 16 : 220);
+  const perLine = Math.max(6, Math.floor((cw - 16) / 12.5));
+  // 띄어쓰기 단위로 줄바꿈 (단어 중간에서 끊지 않음)
+  const wrapW = (txt, n, max) => {
+    const out = []; let cur = '';
+    String(txt || '').trim().split(/\s+/).filter(Boolean).forEach(w => {
+      while (w.length > n) { if (cur) { out.push(cur); cur = ''; } out.push(w.slice(0, n)); w = w.slice(n); }
+      if (!cur) cur = w; else if ((cur + ' ' + w).length <= n) cur += ' ' + w; else { out.push(cur); cur = w; }
+    });
+    if (cur) out.push(cur);
+    if (out.length > max) { out.length = max; out[max - 1] = out[max - 1].slice(0, n - 1) + '…'; }
+    return out;
+  };
+  const cards = ev.map(t => { const el = wrapW(t.e, perLine, 2), ml = wrapW(t.m, perLine + 2, 2); return { el, ml, h: 16 + el.length * 16 + (ml.length ? 4 + ml.length * 14 : 0) }; });
+  const upH = Math.max(0, ...cards.filter((_, k) => k % 2 === 0).map(c => c.h)), dnH = Math.max(0, ...cards.filter((_, k) => k % 2 === 1).map(c => c.h));
+  const AX = 10 + upH + 26, H = AX + (dnH ? 26 + dnH : 30) + 10;
+  const parts = [`<defs><marker id="tlArr" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9aa6bd"/></marker></defs>`,
+    `<line x1="20" y1="${AX}" x2="${W - 14}" y2="${AX}" stroke="#9aa6bd" stroke-width="3" marker-end="url(#tlArr)"/>`];
+  ev.forEach((t, k) => {
+    const x = n > 1 ? 80 + step * k : W / 2, up = k % 2 === 0;
+    const { el, ml, h: ch } = cards[k];
+    const cy = up ? AX - 26 - ch : AX + 26, cx = Math.max(4, Math.min(W - cw - 4, x - cw / 2));
+    parts.push(`<line x1="${x}" y1="${AX}" x2="${x}" y2="${up ? cy + ch : cy}" stroke="#257de0" stroke-width="1.5" stroke-dasharray="3 3"/>`);
+    parts.push(`<rect x="${cx}" y="${cy}" width="${cw}" height="${ch}" rx="8" fill="#eef4fd" stroke="#257de0" stroke-width="1.2"/>`);
+    el.forEach((l, i) => parts.push(`<text x="${cx + cw / 2}" y="${cy + 20 + i * 16}" text-anchor="middle" font-size="13" font-weight="700" fill="#1f2430">${esc(l)}</text>`));
+    ml.forEach((l, i) => parts.push(`<text x="${cx + cw / 2}" y="${cy + 20 + el.length * 16 + 2 + i * 14}" text-anchor="middle" font-size="11.5" fill="#5b6474">${esc(l)}</text>`));
+    parts.push(`<circle cx="${x}" cy="${AX}" r="8" fill="#257de0" stroke="#fff" stroke-width="3"/>`);
+    parts.push(`<text x="${x}" y="${up ? AX + 24 : AX - 14}" text-anchor="middle" font-size="14" font-weight="800" fill="#257de0">${t.y}</text>`);
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" class="tlsvg" xmlns="http://www.w3.org/2000/svg" font-family="Malgun Gothic, Apple SD Gothic Neo, sans-serif">${parts.join('')}</svg>`;
+}
 function drawTimeline(root) {
   const box = $('[data-tl]', root); if (!box) return;
   const ev = S.ws.timeline.map((t, i) => ({ y: parseInt(t.year, 10), e: t.event, i })).filter(t => !isNaN(t.y) && L(t.e));
   const warn = $('[data-tlwarn]', root);
-  if (!ev.length) { box.innerHTML = '<div class="line"></div><div class="muted" style="position:absolute;top:52px;left:0">연도와 사건을 입력하면 점이 찍혀요.</div>'; warn.innerHTML = ''; return; }
-  const ys = ev.map(t => t.y), mn = Math.min(...ys), mx = Math.max(...ys), sp = mx - mn || 1;
-  const sorted = ev.slice().sort((a, b) => a.y - b.y);
-  box.innerHTML = '<div class="line"></div>' + sorted.map((t, k) => {
-    const left = ev.length === 1 ? 50 : 6 + (t.y - mn) / sp * 88;
-    return `<div class="dot" style="left:${left}%"></div><div class="tlab ${k % 2 ? 'dn' : 'up'}" style="left:${left}%"><b>${t.y}</b>${esc(String(t.e).slice(0, 18))}</div>`;
-  }).join('');
+  box.innerHTML = timelineSvg(S.ws.timeline);
+  if (!ev.length) { warn.innerHTML = ''; return; }
   const ordered = ev.every((t, k) => k === 0 || t.y >= ev[k - 1].y);
   warn.innerHTML = ordered ? '' : `<div class="row"><span class="warnline">⚠ 입력 순서가 연도 순서와 달라요. 발전 흐름은 시간 순서대로 써야 해요.</span>${root.dataset.ro ? '' : '<button class="sm" id="tlSort">연도순으로 정렬</button>'}</div>`;
   const b = $('#tlSort', root);
@@ -480,13 +517,16 @@ async function renderWorksheet() {
 }
 /* ── 보고서 그림(실험실 결과) ── */
 function figCaption(f) { const m = f.meta || {}; return `${m.dataset} 데이터 분류 실험 (은닉층 ${m.layers}개×뉴런 ${m.neurons}개, ${m.act}, 학습률 ${m.lr}, ${m.epoch}에포크) — 테스트 정확도 ${m.testAcc}%`; }
-function renderFigPanel(ro) {
-  const el = $('#figPanel'); if (!el) return;
-  const figs = S.figs || [null, null];
-  el.innerHTML = figs.some(Boolean)
+function figPanelHtml(figs, ro) {
+  figs = figs || [null, null];
+  return figs.some(Boolean)
     ? `<div class="figgrid">${figs.map((f, i) => f ? `<figure class="figthumb"><img src="${f.img}" alt="실험 그림 ${i + 1}"><figcaption><b>그림 ${i + 1}.</b> ${esc(figCaption(f))}</figcaption>
         ${ro ? '' : `<button class="sm" data-delfig="${i}">삭제</button>`}</figure>` : `<div class="figempty">그림 ${i + 1} 자리 (비어 있음)</div>`).join('')}</div>`
     : '<p class="muted" style="margin:0">아직 없어요. 실험실에서 학습한 뒤 <b>📋 기록</b> 또는 비교표의 <b>기록</b>을 누르면 결정 경계·손실 그래프가 그림으로 저장되어 보고서에 들어갑니다.</p>';
+}
+function renderFigPanel(ro) {
+  const el = $('#figPanel'); if (!el) return;
+  el.innerHTML = figPanelHtml(S.figs, ro);
   $$('[data-delfig]', el).forEach(b => b.onclick = async () => {
     if (!await confirmBox(`그림 ${+b.dataset.delfig + 1}을 보고서에서 뺄까요?`, '삭제')) return;
     try { S.figs = (await call('delFig', { slot: +b.dataset.delfig })).figs; renderFigPanel(ro); } catch (e) { toast(e.message, true); }
@@ -1035,73 +1075,35 @@ const PDF_LIBS = [
   'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
   'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'
 ];
-function reportHtml(w, figs, id) {
-  const t = v => esc(String(v || '').trim());
-  const has = v => String(v || '').trim().length > 0;
-  const p = v => has(v) ? `<p>${t(v)}</p>` : '';
+function runsTableHtml(figs) {
   const fl = (figs || []).filter(Boolean);
-  const runFig = fl.slice().sort((a, b) => (b.runs || []).length - (a.runs || []).length)[0];
-  const runs = runFig && (runFig.runs || []).length >= 2 ? runFig.runs : [];
-  const techs = w.techs.filter(x => has(x.name));
-  const tl = w.timeline.filter(x => has(x.year) || has(x.event));
-  const cases = w.cases.filter(x => has(x.name));
-  const refs = w.refs.filter(x => has(x.author) || has(x.title));
-  const pr = w.practice;
-  const prRows = [['실습 도구·환경', pr.tool], ['사용한 데이터', pr.data],
-    ['실습 방식', { self: '직접 코드 작성·수정 또는 도구 직접 설정', example: '제공된 예시 코드를 대부분 그대로 사용' }[pr.codeMode]],
-    ['정확도', has(pr.acc) ? pr.acc + ' %' : ''], ['손실값(loss)', pr.loss], [pr.otherName || '기타 지표', pr.otherVal]].filter(r => has(r[1]));
-  let fn = 0;
-  return `
-  <div class="rb rp-title">
-    <div class="rp-kicker">딥러닝 탐구 보고서 · ${t(FIELD_FULL[w.field] || '')}</div>
-    <h1>${t(w.topic)}</h1>
-    <div class="rp-meta">학번 ${t(id)} · 작성일 ${new Date().toLocaleDateString('ko-KR')}</div>
-  </div>
-
-  <div class="rb"><h2>1. 핵심 기술 원리 분석</h2>
-    ${techs[0] ? `<h3>1-1. ${t(techs[0].name)}</h3>${p(techs[0].principle)}${has(techs[0].source) ? `<div class="rp-src">출처: ${t(techs[0].source)}</div>` : ''}` : ''}</div>
-  ${techs.slice(1).map((x, i) => `<div class="rb"><h3>1-${i + 2}. ${t(x.name)}</h3>${p(x.principle)}${has(x.source) ? `<div class="rp-src">출처: ${t(x.source)}</div>` : ''}</div>`).join('')}
-  <div class="rb"><h3>1-${techs.length + 1}. 기술 비교·분석</h3>
-    <table class="rp-t"><tbody>
-      <tr><th>공통점</th><td>${t(w.compare.common)}</td></tr>
-      <tr><th>차이점</th><td>${t(w.compare.diff)}</td></tr>
-      ${[w.compare.g1, w.compare.g2].filter(has).map((g, i) => `<tr><th>근거 ${i + 1}</th><td>${t(g)}</td></tr>`).join('')}
-    </tbody></table></div>
-
-  <div class="rb"><h2>2. 기술 발전 흐름과 활용 사례</h2><h3>2-1. 발전 흐름</h3>
-    <table class="rp-t"><thead><tr><th style="width:70px">연도</th><th>주요 사건·기술</th><th>의미</th></tr></thead><tbody>
-      ${tl.map(x => `<tr><td>${t(x.year)}</td><td>${t(x.event)}</td><td>${t(x.meaning)}</td></tr>`).join('')}
-    </tbody></table></div>
-  ${cases.map((x, i) => `<div class="rb"><h3>2-${i + 2}. 활용 사례: ${t(x.name)}</h3>${p(x.desc)}${has(x.source) ? `<div class="rp-src">출처: ${t(x.source)}</div>` : ''}</div>`).join('')}
-  <div class="rb"><h3>2-${cases.length + 2}. 최신 동향과 미래 전망</h3>
-    <p><b>동향</b> ${t(w.trend)}</p><p><b>전망</b> ${t(w.future)}</p>
-    ${[w.tg1, w.tg2].filter(has).map((g, i) => `<p class="rp-src">근거 ${i + 1}: ${t(g)}</p>`).join('')}</div>
-
-  <div class="rb"><h2>3. 딥러닝 활용 탐구</h2><h3>3-1. 실습 개요</h3>
-    <table class="rp-t"><tbody>${prRows.map(r => `<tr><th>${t(r[0])}</th><td>${t(r[1])}</td></tr>`).join('')}</tbody></table>
-    ${has(pr.process) ? `<p><b>실습 과정</b><br>${t(pr.process)}</p>` : ''}</div>
-  ${fl.map(f => `<div class="rb rp-fig"><img src="${esc(f.img)}" alt=""><div class="rp-cap"><b>그림 ${++fn}.</b> ${t(figCaption(f))}</div></div>`).join('')}
-  ${runs.length ? `<div class="rb"><div class="rp-cap" style="margin:0 0 4px"><b>표 1.</b> 설정을 바꿔 가며 학습한 실험 비교</div>
-    <table class="rp-t rp-sm"><thead><tr><th>#</th><th>데이터</th><th>잡음</th><th>은닉층×뉴런</th><th>활성화</th><th>학습률</th><th>에포크</th><th>훈련 정확도</th><th>테스트 정확도</th><th>테스트 손실</th></tr></thead><tbody>
-    ${runs.map((r, i) => `<tr><td>${i + 1}</td><td>${t(r.dataset)}</td><td>${t(r.noise)}</td><td>${t(r.layers)}×${t(r.neurons)}</td><td>${t(r.act)}</td><td>${t(r.lr)}</td><td>${t(r.epoch)}</td><td>${t(r.trainAcc)}%</td><td>${t(r.testAcc)}%</td><td>${t(r.testLoss)}</td></tr>`).join('')}
-    </tbody></table></div>` : ''}
-  <div class="rb"><h3>3-2. 결과의 의미</h3>${[w.mean1, w.mean2].filter(has).map(v => `<p>· ${t(v)}</p>`).join('')}
-    <h3>3-3. 한계점</h3>${[w.lim1, w.lim2].filter(has).map(v => `<p>· ${t(v)}</p>`).join('')}</div>
-
-  <div class="rb"><h2>4. 탐구 과정과 결론</h2><h3>4-1. 탐구 과정</h3>${p(w.report.process)}</div>
-  <div class="rb"><h3>4-2. 결과 및 결론</h3>${p(w.report.conclusion)}</div>
-
-  <div class="rb"><h2>참고문헌</h2><ol class="rp-refs">
-    ${refs.map(r => `<li>${t(r.author)}${has(r.title) ? `, 「${t(r.title)}」` : ''}${has(r.date) ? `, ${t(r.date)}` : ''}${has(r.url) ? `, <span class="rp-url">${t(r.url)}</span>` : ''}</li>`).join('')}
-  </ol></div>`;
+  const f = fl.slice().sort((a, b) => (b.runs || []).length - (a.runs || []).length)[0];
+  const runs = f && (f.runs || []).length >= 2 ? f.runs : [];
+  if (!runs.length) return '';
+  const t = v => esc(v == null ? '' : v);
+  return `<div class="box"><div class="t">📊 실험 비교표 (설정을 바꿔 가며 학습한 결과)</div>
+    <table class="score rp-runs"><thead><tr><th>#</th><th>데이터</th><th>잡음</th><th>은닉층×뉴런</th><th>활성화</th><th>학습률</th><th>에포크</th><th>훈련 정확도</th><th>테스트 정확도</th><th>테스트 손실</th></tr></thead><tbody>
+    ${runs.map((r, i) => `<tr><td>${i + 1}</td><td>${t(r.dataset)}</td><td>${t(r.noise)}</td><td>${t(r.layers)}×${t(r.neurons)}</td><td>${t(r.act)}</td><td>${t(r.lr)}</td><td>${t(r.epoch)}</td><td>${t(r.trainAcc)}%</td><td><b>${t(r.testAcc)}%</b></td><td>${t(r.testLoss)}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+function reportHtml(w, figs, id) {
+  const keep = S.ws; S.ws = w; PRINT = true;
+  let body;
+  try { body = worksheetHtml(true); } finally { PRINT = false; S.ws = keep; }
+  body = body.replace('<div id="figPanel"></div>', figPanelHtml(figs, true) + '</div>' + runsTableHtml(figs) + '<div>');
+  return `<div class="rp-title">
+      <div class="rp-kicker">딥러닝 탐구 보고서 · ${esc(FIELD_FULL[w.field] || '')}</div>
+      <h1>${esc(w.topic || '(탐구 주제 미입력)')}</h1>
+      <div class="rp-meta">학번 ${esc(id)} · 작성일 ${new Date().toLocaleDateString('ko-KR')}</div></div>${body}`;
 }
 function openReport(w, figs, id) {
   $$('.rptov').forEach(x => x.remove());
   const ov = document.createElement('div'); ov.className = 'rptov';
   ov.innerHTML = `<div class="rpt-bar"><b>📄 보고서 미리보기</b><span class="muted" id="rptMsg">내용을 확인한 뒤 PDF로 내려받으세요.</span>
       <button class="pri" id="rptPdf" style="margin-left:auto">📥 PDF 내려받기</button><button id="rptPrint">🖨 인쇄</button><button id="rptClose">닫기 ✕</button></div>
-    <div class="rpt-scroll"><div class="paper">${reportHtml(w, figs, id)}</div></div>`;
+    <div class="rpt-scroll"><div class="paper" data-ro="1">${reportHtml(w, figs, id)}</div></div>`;
   document.body.appendChild(ov);
+  { const keep = S.ws; S.ws = w; try { const pp = $('.paper', ov); drawVenn(pp); drawTimeline(pp); } finally { S.ws = keep; } }
   $('#rptClose', ov).onclick = () => ov.remove();
   $('#rptPrint', ov).onclick = () => {
     document.body.classList.add('printing');
@@ -1126,29 +1128,34 @@ function loadScript(src) {
 }
 async function makePdf(paper, filename, onStep) {
   for (const src of PDF_LIBS) await loadScript(src);
+  onStep && onStep('화면을 그리는 중');
+  const PW = 210, PH = 297, M = 12;
+  const scale = paper.scrollHeight * 2 > 30000 ? 30000 / paper.scrollHeight : 2;
+  const cv = await window.html2canvas(paper, { scale, backgroundColor: '#ffffff', logging: false, windowWidth: Math.max(1100, document.documentElement.clientWidth) });
+  const pxPerMm = paper.offsetWidth / PW;                 // 화면 px → mm (종이 폭 = A4 폭)
+  const top0 = paper.getBoundingClientRect().top;
+  // 페이지를 나눠도 되는 위치(상자·문단·표 줄의 아래 끝)
+  const cuts = [...new Set($$('.rp-title, .card, .sec-h, .box, .grid2, .grid3, label.f, .pv, .figthumb, .figgrid, tr, .tlsvg, svg.venn, .t', paper)
+    .map(e => Math.round(e.getBoundingClientRect().bottom - top0 + 4)))].sort((a, b) => a - b);
+  const total = paper.scrollHeight, firstH = (PH - M) * pxPerMm, nextH = (PH - 2 * M) * pxPerMm;
   const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true });
-  const PW = 210, PH = 297, M = 15, CW = PW - 2 * M, BOTTOM = PH - 16, SC = 2;
-  const blocks = $$('.rb', paper), pxPerMm = blocks[0].offsetWidth / CW;
-  let y = M;
-  for (let i = 0; i < blocks.length; i++) {
-    onStep && onStep(`${i + 1}/${blocks.length}`);
-    const cv = await window.html2canvas(blocks[i], { scale: SC, backgroundColor: '#ffffff', logging: false });
-    const hmm = cv.height / SC / pxPerMm;
-    if (y + hmm > BOTTOM && y > M) { doc.addPage(); y = M; }
-    if (y + hmm <= BOTTOM) { doc.addImage(cv.toDataURL('image/jpeg', 0.9), 'JPEG', M, y, CW, hmm); y += hmm; continue; }
-    // 한 페이지보다 긴 블록은 잘라서 이어 붙임
-    let off = 0;
-    while (off < cv.height) {
-      const h = Math.min(Math.floor((BOTTOM - y) * pxPerMm * SC), cv.height - off);
-      const part = document.createElement('canvas'); part.width = cv.width; part.height = h;
-      part.getContext('2d').drawImage(cv, 0, off, cv.width, h, 0, 0, cv.width, h);
-      doc.addImage(part.toDataURL('image/jpeg', 0.9), 'JPEG', M, y, CW, h / SC / pxPerMm);
-      off += h; y += h / SC / pxPerMm;
-      if (off < cv.height) { doc.addPage(); y = M; }
-    }
+  let start = 0, page = 0;
+  while (start < total - 2) {
+    const room = page ? nextH : firstH;
+    let end = start + room;
+    if (end < total) { const ok = cuts.filter(c => c > start + room * 0.35 && c <= end); if (ok.length) end = ok[ok.length - 1]; }
+    else end = total;
+    const sy = Math.round(start * scale), sh = Math.min(cv.height - sy, Math.round((end - start) * scale));
+    if (sh <= 0) break;
+    const part = document.createElement('canvas'); part.width = cv.width; part.height = sh;
+    const g = part.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, part.width, sh); g.drawImage(cv, 0, sy, cv.width, sh, 0, 0, cv.width, sh);
+    if (page) doc.addPage();
+    doc.addImage(part.toDataURL('image/jpeg', 0.88), 'JPEG', 0, page ? M : 0, PW, sh / scale / pxPerMm);
+    onStep && onStep(`${page + 1}쪽`);
+    start = end; page++;
   }
   const n = doc.getNumberOfPages();
-  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(9); doc.setTextColor(140); doc.text(`- ${i} / ${n} -`, PW / 2, PH - 8, { align: 'center' }); }
+  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(9); doc.setTextColor(140); doc.text(`- ${i} / ${n} -`, PW / 2, PH - 5, { align: 'center' }); }
   doc.save(filename);
 }
 

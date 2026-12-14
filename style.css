@@ -221,3 +221,13 @@ ul.todo a{color:var(--pri)}
   body.printing .paper{box-shadow:none;padding:0;width:auto}
   body.printing .paper .rb{break-inside:avoid}
 }
+/* 타임라인 그림 */
+.tl2{margin:8px 0 4px}
+.tlsvg{width:100%;height:auto;display:block}
+/* 보고서: 활동지 레이아웃 그대로 */
+.pv{border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-height:36px;background:#fafbfc;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
+.paper{padding:40px 36px;font-size:14px;line-height:1.6}
+.paper .card{box-shadow:none;margin-bottom:12px;padding:14px 16px}
+.paper .guide,.paper [data-hint],.paper [data-tlwarn],.paper .cnt{display:none}
+.paper .rp-title{margin-bottom:14px}
+.paper .rp-runs{font-size:12px}.paper .rp-runs td,.paper .rp-runs th{padding:4px 5px;text-align:center}
