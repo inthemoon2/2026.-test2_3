@@ -55,6 +55,12 @@ function confirmBox(msg, okText = '확인') {
     $$('button', o).forEach(b => b.onclick = () => { o.remove(); res(b.dataset.v === '1'); });
   });
 }
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-eye]'); if (!b) return;
+  const i = document.getElementById(b.dataset.eye); if (!i) return;
+  const show = i.type === 'password'; i.type = show ? 'text' : 'password';
+  b.textContent = show ? '🙈 숨기기' : '👁 보기'; i.focus();
+});
 function setWho(html) { $('#who').innerHTML = html; }
 function logout() { S.token = null; S.role = null; clearTimers(); detachGuards(); sess(null); renderLogin(); }
 
@@ -91,8 +97,8 @@ function renderLogin(tab = 'student') {
       <label class="f">비밀번호 (숫자 4자리)</label><input type="password" id="lpin" inputmode="numeric" maxlength="4">
       <p class="muted">처음 접속하면 입력한 비밀번호가 등록됩니다. 2차시에도 같은 비밀번호를 사용하니 꼭 기억하세요.</p>
       <button class="pri" id="lgo" style="width:100%">시작하기</button>` : `
-      <label class="f">교사 비밀번호</label><input type="password" id="tpw">
-      <p class="muted">${DEMO ? '데모 비밀번호: teacher1234' : 'Apps Script 스크립트 속성 TEACHER_PASSWORD 값'}</p>
+      <label class="f">교사 비밀번호</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="password" id="tpw" autocomplete="off" style="flex:1"><button type="button" class="sm" data-eye="tpw">👁 보기</button></div>
+      <p class="muted">${DEMO ? '데모 비밀번호: teacher1234' : 'Apps Script 스크립트 속성 TEACHER_PASSWORD 값 · 글자가 안 써지면 👁 보기를 누르고 입력하세요(한글 비밀번호는 보기 상태에서만 입력됨)'}</p>
       <button class="pri" id="tgo" style="width:100%">교사 화면 열기</button>`}
   </div>`;
   $$('.tabs button').forEach(b => b.onclick = () => renderLogin(b.dataset.t));
@@ -110,7 +116,7 @@ function renderLogin(tab = 'student') {
   } else {
     const go = async () => {
       try {
-        const r = await call('teacherLogin', { password: $('#tpw').value });
+        const r = await call('teacherLogin', { password: $('#tpw').value.trim() });
         S.token = r.token; S.role = 'teacher'; sess({ token: r.token, role: 'teacher' });
         renderTeacher();
       } catch (e) { toast(e.message, true); }
@@ -652,12 +658,12 @@ function showLock() {
     <p>이탈이 ${S.quiz.lock.limit}회 기록되었습니다.<br><b>손을 들어 선생님께 알리세요.</b></p>
     <p class="muted">선생님이 교사 화면에서 해제하거나, 이 자리에서 교사 비밀번호로 해제할 수 있습니다. 잠긴 동안에도 시간은 흐릅니다.</p>
     <div style="text-align:left;border-top:1px solid var(--line);padding-top:10px;margin-top:10px">
-      <label class="f">교사 비밀번호 (선생님 입력)</label><input type="password" id="ulpw">
+      <label class="f">교사 비밀번호 (선생님 입력)</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="password" id="ulpw" autocomplete="off" style="flex:1"><button type="button" class="sm" data-eye="ulpw">👁 보기</button></div>
       <label class="switch" style="margin:6px 0"><input type="checkbox" id="ulex" checked> 마지막 이탈을 실수로 인정(횟수에서 제외)</label>
       <button class="pri" id="ulgo" style="width:100%">잠금 해제</button></div>`);
   o.id = 'lockOv';
   $('#ulgo', o).onclick = async () => {
-    try { const r = await call('unlockOnDevice', { password: $('#ulpw', o).value, excuseLast: $('#ulex', o).checked }); updateLock(r); toast('잠금이 해제되었습니다.'); }
+    try { const r = await call('unlockOnDevice', { password: $('#ulpw', o).value.trim(), excuseLast: $('#ulex', o).checked }); updateLock(r); toast('잠금이 해제되었습니다.'); }
     catch (e) { toast(e.message, true); }
   };
   clearInterval(lockPoll); lockPoll = setInterval(pollStatus, 5000);
