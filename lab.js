@@ -124,7 +124,7 @@
             <div>에포크<b data-s="ep">0</b></div><div>훈련 정확도<b data-s="tra">-</b></div>
             <div>테스트 정확도<b data-s="tea">-</b></div><div>테스트 손실값<b data-s="tel">-</b></div>
           </div>
-          <button data-a="rec" style="width:100%;margin-top:8px" disabled>📋 이 결과를 활동지에 기록</button>
+          <button data-a="rec" style="width:100%;margin-top:8px" disabled>📋 이 결과를 활동지·보고서 그림에 기록</button>
         </div>
       </div>
       <div data-runs style="margin-top:12px"></div>
@@ -197,12 +197,33 @@
       return { dataset: DATASETS[c.ds], noise: c.noise, layers: c.layers, neurons: c.neurons, act: c.act, lr: c.lr, epoch,
         trainAcc: +last.tr.acc.toFixed(1), testAcc: +last.te.acc.toFixed(1), trainLoss: +last.tr.loss.toFixed(3), testLoss: +last.te.loss.toFixed(3) };
     }
+    function snapshotWithFig() { const r = snapshot(); r.fig = makeFig(r); return r; }
+    /* 보고서용 그림: 결정 경계 + 손실 그래프 + 설정·결과를 한 장의 JPEG로 (시트 저장 용량 안에 들어가게 압축) */
+    function makeFig(r) {
+      const W = 720, H = 350, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const g = cv.getContext('2d'), F = '"Malgun Gothic","Apple SD Gothic Neo",sans-serif';
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#1f2430'; g.font = `700 15px ${F}`;
+      g.fillText(`${r.dataset} 데이터(잡음 ${r.noise}) · 은닉층 ${r.layers}개×뉴런 ${r.neurons}개 · ${r.act} · 학습률 ${r.lr} · ${r.epoch}에포크`, 12, 24);
+      g.drawImage($('[data-c="field"]'), 12, 40, 270, 270);
+      g.strokeStyle = '#d0d4dc'; g.strokeRect(12.5, 40.5, 270, 270);
+      g.drawImage($('[data-c="loss"]'), 300, 40, 408, 231);
+      g.font = `12px ${F}`; g.fillStyle = '#5b6474';
+      g.fillText('결정 경계 (배경색: 예측 · ● 훈련 ○ 테스트)', 12, 332);
+      const key = (x, col, t) => { g.fillStyle = col; g.fillRect(x, 279, 12, 12); g.fillStyle = '#5b6474'; g.fillText(t, x + 17, 290); };
+      key(310, C1, '훈련 손실'); key(400, C0, '테스트 손실'); g.fillText('(손실 그래프, 가로축: 에포크)', 490, 290);
+      g.fillStyle = '#1f2430'; g.font = `700 14px ${F}`;
+      g.fillText(`훈련 정확도 ${r.trainAcc}%   테스트 정확도 ${r.testAcc}%   테스트 손실 ${r.testLoss}`, 310, 322);
+      for (const q of [0.85, 0.75, 0.65, 0.55, 0.45, 0.35]) { const u = cv.toDataURL('image/jpeg', q); if (u.length <= 44000) return u; }
+      return null;
+    }
     function addRun() {
       if (!last) return;
-      const r = snapshot(), p = runs[runs.length - 1];
-      if (p && JSON.stringify(p) === JSON.stringify(r)) return;
+      const r = snapshotWithFig(), p = runs[runs.length - 1];
+      if (p && JSON.stringify(Object.assign({}, p, { fig: 0 })) === JSON.stringify(Object.assign({}, r, { fig: 0 }))) return;
       runs.push(r); drawRuns();
     }
+    const runsTable = () => runs.map(x => Object.assign({}, x, { fig: undefined }));
     function drawRuns() {
       const box = $('[data-runs]'); if (!runs.length) { box.innerHTML = ''; return; }
       const best = Math.max(...runs.map(r => r.testAcc));
@@ -211,7 +232,7 @@
         ${runs.map((r, i) => `<tr><td>${i + 1}</td><td>${r.dataset}</td><td>${r.noise}</td><td>${r.layers}×${r.neurons}</td><td>${r.act}</td><td>${r.lr}</td><td>${r.epoch}</td>
           <td>${r.trainAcc}%</td><td><b>${r.testAcc}%</b>${r.testAcc === best ? ' 🏆' : ''}${r.trainAcc - r.testAcc >= 10 ? ' <span class="pill warn">과적합?</span>' : ''}</td><td>${r.testLoss}</td>
           <td><button class="sm" data-rec="${i}">기록</button></td></tr>`).join('')}</tbody></table></div>`;
-      box.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => onRecord && onRecord(runs[+b.dataset.rec]));
+      box.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => onRecord && onRecord(runs[+b.dataset.rec], runsTable()));
     }
     el.addEventListener('input', e => { if (e.target.type === 'range') showVals(); });
     el.addEventListener('change', e => {
@@ -222,7 +243,7 @@
     $('[data-a="run"]').onclick = () => { if (running) return; if (epoch >= cfg().ep) newNet(); running = true; loop(); };
     $('[data-a="stop"]').onclick = () => { const was = running; running = false; cancelAnimationFrame(raf); if (last) { $('[data-a="rec"]').disabled = false; if (was) addRun(); } };
     $('[data-a="reset"]').onclick = () => { running = false; cancelAnimationFrame(raf); newData(); };
-    $('[data-a="rec"]').onclick = () => { if (last && onRecord) onRecord(snapshot()); };
+    $('[data-a="rec"]').onclick = () => { if (last && onRecord) onRecord(snapshotWithFig(), runsTable()); };
     showVals(); newData();
   }
   window.Lab = { mount, _test: { makeData, makeNet, trainEpoch, evaluate } };

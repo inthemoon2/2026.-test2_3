@@ -211,7 +211,7 @@ async function renderStudentHome() {
   <div class="steps2">
     <div class="card stepcard"><span class="num">1</span><h2>1차시 · 활동지 ${wsState}</h2>
       <div class="row" style="margin:6px 0 10px"><div class="ring" style="--p:${prog.pct}"><span>${prog.pct}%</span></div>
-        <div class="muted">배지 ${prog.on}/${prog.total}개 획득<br>${m.wsSaved ? '마지막 저장 ' + fmtTime(m.wsSaved) : '자동 저장됩니다'}</div></div>
+        <div class="muted">완성 항목 ${prog.on}/${prog.total}개${prog.on === prog.total ? ' · 📄 보고서 PDF를 만들 수 있어요' : ''}<br>${m.wsSaved ? '마지막 저장 ' + fmtTime(m.wsSaved) : '자동 저장됩니다'}</div></div>
       <button class="pri" id="goWs">${m.wsSubmitted || !st.wsOpen ? '활동지 보기' : '활동지 이어서 쓰기'}</button>
       ${!st.wsOpen && !m.wsSubmitted ? '<p class="muted">지금은 작성 시간이 아닙니다(읽기 전용).</p>' : ''}
     </div>
@@ -327,6 +327,7 @@ function worksheetHtml(ro) {
     ${ro ? '' : `<div data-chips="s3">${searchChips('s3')}</div>
     <div class="row" style="margin:8px 0"><button id="labBtn">🧪 브라우저 딥러닝 실험실 열기</button><span class="muted">신경망 설정을 바꿔 가며 정확도·손실값을 직접 측정해 볼 수 있어요.</span></div>
     <div id="labBox" class="hidden" style="margin-bottom:12px"></div>`}
+    <div class="box"><div class="t">🖼 보고서에 들어갈 실험 그림 (최대 2개)</div><div id="figPanel"></div></div>
     <div class="grid2">
       <div>${F('practice.tool', '실습 도구·환경', o({ ph: '예) Teachable Machine / Google Colab + Keras' }))}</div>
       <div>${F('practice.data', '사용한 데이터', o({ ph: '예) 직접 찍은 사진 3종류 각 50장' }))}</div>
@@ -418,16 +419,14 @@ function markDirty() {
 function updateProgress() {
   const c = checks(S.ws), on = c.filter(x => x.ok).length, pct = Math.round(on / c.length * 100);
   const bar = $('#wsbar'); if (bar) bar.style.width = pct + '%';
-  const pt = $('#wspct'); if (pt) pt.textContent = `${pct}% · 배지 ${on}/${c.length}`;
+  const pt = $('#wspct'); if (pt) pt.textContent = `${pct}% · 완성 항목 ${on}/${c.length}`;
   SECS.forEach((_, s) => {
     const a = $(`#wsnav a[data-s="${s}"]`); if (!a) return;
     const mine = c.filter(x => x.sec === s), ok = mine.filter(x => x.ok).length;
     a.classList.toggle('done', ok === mine.length); a.classList.toggle('part', ok > 0 && ok < mine.length);
   });
-  const bd = $('#badges');
-  if (bd) bd.innerHTML = c.map(x => `<div class="badge ${x.ok ? 'on' : ''}"><span class="ic">${x.ic}</span>${esc(x.t)}</div>`).join('');
-  if (prevOn) c.forEach((x, i) => { if (x.ok && !prevOn[i]) toast(`🏅 배지 획득: ${x.t}`); });
-  if (prevOn && on === c.length && prevOn.some(v => !v)) { confetti(); toast('🎉 모든 배지를 모았어요! 마지막으로 내용을 점검하고 제출하세요.'); }
+  renderReportCard(c);
+  if (prevOn && on === c.length && prevOn.some(v => !v)) toast('📄 활동지를 모두 채웠어요! 맨 아래에서 보고서 PDF를 만들 수 있어요.');
   prevOn = c.map(x => x.ok);
 }
 
@@ -445,13 +444,14 @@ async function renderWorksheet() {
   $('#app').innerHTML = `
     <div class="wsnav" id="wsnav"><div class="row" style="justify-content:space-between;margin-bottom:4px"><b>활동지 진행도</b><span class="muted" id="wspct"></span></div>
       <div class="bar"><i id="wsbar" style="width:0"></i></div>
-      <div class="chips">${SECS.map((t, s) => `<a href="#sec${s}" data-s="${s}"><b>${s}</b>${t}</a>`).join('')}<a href="#secB"><b>🏅</b>배지</a></div></div>
+      <div class="chips">${SECS.map((t, s) => `<a href="#sec${s}" data-s="${s}"><b>${s}</b>${t}</a>`).join('')}<a href="#secR"><b>📄</b>보고서</a></div></div>
     ${ro ? '<div class="card" style="background:var(--warn-soft)">읽기 전용입니다. ' + (S.me.wsSubmitted ? '이미 제출했습니다.' : '작성 시간이 아닙니다.') + '</div>' : ''}
     <div id="wsRoot" ${ro ? 'data-ro="1"' : ''}>${worksheetHtml(ro)}</div>
-    <div class="card" id="secB"><h2>🏅 성취 배지</h2><p class="muted">평가 기준의 만점 조건을 하나씩 채우면 배지가 켜져요. (점수가 아니라 체크리스트입니다)</p><div class="badges" id="badges"></div></div>
+    <div class="card" id="secR"></div>
     ${ro ? '' : `<div class="savebar"><span class="st" id="sst">${S.me.wsSaved ? '저장됨 ' + fmtTime(S.me.wsSaved) : '아직 저장 전'}</span>
       <button id="saveNow" style="margin-left:auto">지금 저장</button><button class="pri" id="submitWs">최종 제출</button></div>`}`;
   const root = $('#wsRoot');
+  S.figs = S.me.figs || [null, null]; renderFigPanel(ro);
   prevOn = null; updateProgress(); drawTimeline(root); drawVenn(root);
   $$('a[href^="#sec"]').forEach(a => a.onclick = e => { e.preventDefault(); const t = $(a.getAttribute('href')); if (t) t.scrollIntoView({ behavior: 'smooth' }); });
   if (ro) return;
@@ -474,13 +474,47 @@ async function renderWorksheet() {
   };
   $('#submitWs').onclick = async () => {
     const p = progressOf(S.ws);
-    if (!await confirmBox(`배지 ${p.on}/${p.total}개를 모았어요.\n최종 제출하면 더 이상 수정할 수 없습니다.\n(2차시 이해도 평가를 시작해도 자동으로 제출 처리됩니다.)\n제출할까요?`, '제출')) return;
+    if (!await confirmBox(`완성 항목 ${p.on}/${p.total}개를 채웠어요.\n최종 제출하면 더 이상 수정할 수 없습니다.\n(2차시 이해도 평가를 시작해도 자동으로 제출 처리됩니다.)\n제출할까요?`, '제출')) return;
     try { await call('submitWs', { ws: S.ws }); dirty = false; confetti(); toast('제출되었습니다. 수고했어요!'); renderStudentHome(); } catch (e) { toast(e.message, true); }
   };
 }
-async function recordLab(r) {
-  const msg = `실험 결과를 '3. 딥러닝 활용 탐구'에 기록할까요?\n테스트 정확도 ${r.testAcc}% · 테스트 손실값 ${r.testLoss} · 훈련 정확도 ${r.trainAcc}%\n(결과 수치 칸은 덮어쓰고, 실습 과정에는 설정이 추가됩니다. 결과의 의미·한계는 직접 써야 해요.)`;
+/* ── 보고서 그림(실험실 결과) ── */
+function figCaption(f) { const m = f.meta || {}; return `${m.dataset} 데이터 분류 실험 (은닉층 ${m.layers}개×뉴런 ${m.neurons}개, ${m.act}, 학습률 ${m.lr}, ${m.epoch}에포크) — 테스트 정확도 ${m.testAcc}%`; }
+function renderFigPanel(ro) {
+  const el = $('#figPanel'); if (!el) return;
+  const figs = S.figs || [null, null];
+  el.innerHTML = figs.some(Boolean)
+    ? `<div class="figgrid">${figs.map((f, i) => f ? `<figure class="figthumb"><img src="${f.img}" alt="실험 그림 ${i + 1}"><figcaption><b>그림 ${i + 1}.</b> ${esc(figCaption(f))}</figcaption>
+        ${ro ? '' : `<button class="sm" data-delfig="${i}">삭제</button>`}</figure>` : `<div class="figempty">그림 ${i + 1} 자리 (비어 있음)</div>`).join('')}</div>`
+    : '<p class="muted" style="margin:0">아직 없어요. 실험실에서 학습한 뒤 <b>📋 기록</b> 또는 비교표의 <b>기록</b>을 누르면 결정 경계·손실 그래프가 그림으로 저장되어 보고서에 들어갑니다.</p>';
+  $$('[data-delfig]', el).forEach(b => b.onclick = async () => {
+    if (!await confirmBox(`그림 ${+b.dataset.delfig + 1}을 보고서에서 뺄까요?`, '삭제')) return;
+    try { S.figs = (await call('delFig', { slot: +b.dataset.delfig })).figs; renderFigPanel(ro); } catch (e) { toast(e.message, true); }
+  });
+}
+async function saveLabFig(r, runs) {
+  if (!r.fig) return toast('그림을 만들지 못했어요. 수치만 기록합니다.', true);
+  const figs = S.figs || [null, null];
+  let slot = figs[0] ? (figs[1] ? -1 : 1) : 0;
+  if (slot < 0) {
+    const pick = await new Promise(res => {
+      const o = modal(`<p>보고서 그림이 이미 2개예요. 이 결과로 어느 그림을 바꿀까요?</p>
+        <div class="row" style="justify-content:center;margin-top:12px"><button data-v="-1">바꾸지 않음</button><button data-v="0">그림 1 바꾸기</button><button class="pri" data-v="1">그림 2 바꾸기</button></div>`);
+      $$('button', o).forEach(b => b.onclick = () => { o.remove(); res(+b.dataset.v); });
+    });
+    if (pick < 0) return; slot = pick;
+  }
+  const meta = Object.assign({}, r); delete meta.fig;
+  try {
+    S.figs = (await call('saveFig', { slot, fig: { img: r.fig, meta, runs: runs || [] } })).figs;
+    renderFigPanel(false); toast(`그림 ${slot + 1}로 저장했어요. 보고서에 들어갑니다.`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function recordLab(r, runs) {
+  const msg = `실험 결과를 '3. 딥러닝 활용 탐구'에 기록할까요?\n테스트 정확도 ${r.testAcc}% · 테스트 손실값 ${r.testLoss} · 훈련 정확도 ${r.trainAcc}%\n(결과 수치 칸은 덮어쓰고, 실습 과정에는 설정이 추가됩니다. 결정 경계·손실 그래프는 보고서 그림으로 저장돼요. 결과의 의미·한계는 직접 써야 해요.)`;
   if (!await confirmBox(msg, '기록')) return;
+  await saveLabFig(r, runs);
   const p = S.ws.practice;
   if (!L(p.tool)) p.tool = '브라우저 딥러닝 실험실(신경망 놀이터)';
   if (!L(p.data)) p.data = `'${r.dataset}' 모양 점 데이터 200개 (훈련 140개, 테스트 60개), 잡음 ${r.noise}`;
@@ -490,6 +524,18 @@ async function recordLab(r) {
   ['tool', 'data', 'process', 'acc', 'loss', 'otherName', 'otherVal', 'status', 'codeMode'].forEach(k => { const el = $(`[data-p="practice.${k}"]`); if (el) { el.value = p[k]; updCount(el); } });
   markDirty(); toast('실습 칸에 기록했어요. 결과의 의미와 한계를 써 보세요!');
   $('[data-p="mean1"]').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function renderReportCard(c) {
+  const el = $('#secR'); if (!el) return;
+  const left = c.filter(x => !x.ok);
+  el.innerHTML = `<h2>📄 내 탐구 보고서 (PDF)</h2>` + (left.length
+    ? `<p class="muted">활동지를 모두 채우면 보고서 PDF를 만들 수 있어요. 남은 항목 ${left.length}개:</p>
+       <ul class="todo">${left.map(x => `<li><a href="#sec${x.sec}">${esc(x.t)}</a></li>`).join('')}</ul>
+       <button disabled>📄 보고서 미리보기·PDF 만들기</button>`
+    : `<p class="muted">모든 항목을 채웠어요! 활동지 내용과 실험실 그림으로 보고서를 만듭니다. 미리보기에서 확인한 뒤 PDF로 내려받으세요.</p>
+       <button class="pri" id="rptBtn">📄 보고서 미리보기·PDF 만들기</button>`);
+  $$('.todo a', el).forEach(a => a.onclick = e => { e.preventDefault(); const t = $(a.getAttribute('href')); if (t) t.scrollIntoView({ behavior: 'smooth' }); });
+  const b = $('#rptBtn', el); if (b) b.onclick = async () => { if (dirty) await saveWs(); openReport(S.ws, S.figs, S.me.id); };
 }
 function refreshFieldHints(root) {
   const h = FIELD_HINT[S.ws.field]; if (!h) return;
@@ -896,7 +942,7 @@ async function openDetail(id) {
     <div class="row"><h2 style="margin:0">학번 ${esc(d.id)}</h2>
       <span class="pill">${esc((d.fields || {})[d.ws && d.ws.field] || '분야 미선택')}</span>
       <span class="muted">${esc(d.ws && d.ws.topic)}</span>
-      <button style="margin-left:auto" id="dx">닫기 ✕</button></div>
+      <button style="margin-left:auto" id="dRpt">📄 보고서</button><button id="dx">닫기 ✕</button></div>
 
     <h3>점수 산출</h3>
     <table><thead><tr><th>평가 요소</th><th>가채점(자동)</th><th>교사 재검</th><th>이해도 평가</th><th>이해도 감점</th><th>최종</th></tr></thead><tbody>
@@ -943,6 +989,7 @@ async function openDetail(id) {
   S.ws = keep;
   const close = () => { o.remove(); loadTeacher(); };
   $('#dx', o).onclick = close;
+  $('#dRpt', o).onclick = () => (d.ws && d.ws.techs) ? openReport(d.ws || {}, [d.fig1 || null, d.fig2 || null], d.id) : toast('작성한 활동지가 없습니다.', true);
   o.addEventListener('click', e => { if (e.target === o) close(); });
   const showRvDesc = () => $$('[data-rv]', o).forEach(sel => { const e = +sel.dataset.rv; $(`[data-rvd="${e}"]`, o).textContent = sel.value === '' ? '' : rb[e].desc[+sel.value]; });
   $$('[data-rv]', o).forEach(sel => sel.onchange = showRvDesc); showRvDesc();
@@ -980,6 +1027,129 @@ function quizReview(q, i, d) {
       <span style="margin-left:auto">교사 판정
       <select data-ov="${q.id}" style="width:auto"><option value="" ${ov == null ? 'selected' : ''}>자동채점 따름</option><option value="1" ${ov === true ? 'selected' : ''}>정답 처리</option><option value="0" ${ov === false ? 'selected' : ''}>오답 처리</option></select>
       → ${final ? '<span class="ok-t">정답</span>' : '<span class="bad-t">오답</span>'}</span></div>` : ''}</div>`;
+}
+
+/* ───────── 탐구 보고서: 미리보기 · PDF 내려받기 · 인쇄 ───────── */
+const FIELD_FULL = { cv: '컴퓨터 비전', nlp: '자연어 처리', speech: '음성 인식' };
+const PDF_LIBS = [
+  'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
+  'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'
+];
+function reportHtml(w, figs, id) {
+  const t = v => esc(String(v || '').trim());
+  const has = v => String(v || '').trim().length > 0;
+  const p = v => has(v) ? `<p>${t(v)}</p>` : '';
+  const fl = (figs || []).filter(Boolean);
+  const runFig = fl.slice().sort((a, b) => (b.runs || []).length - (a.runs || []).length)[0];
+  const runs = runFig && (runFig.runs || []).length >= 2 ? runFig.runs : [];
+  const techs = w.techs.filter(x => has(x.name));
+  const tl = w.timeline.filter(x => has(x.year) || has(x.event));
+  const cases = w.cases.filter(x => has(x.name));
+  const refs = w.refs.filter(x => has(x.author) || has(x.title));
+  const pr = w.practice;
+  const prRows = [['실습 도구·환경', pr.tool], ['사용한 데이터', pr.data],
+    ['실습 방식', { self: '직접 코드 작성·수정 또는 도구 직접 설정', example: '제공된 예시 코드를 대부분 그대로 사용' }[pr.codeMode]],
+    ['정확도', has(pr.acc) ? pr.acc + ' %' : ''], ['손실값(loss)', pr.loss], [pr.otherName || '기타 지표', pr.otherVal]].filter(r => has(r[1]));
+  let fn = 0;
+  return `
+  <div class="rb rp-title">
+    <div class="rp-kicker">딥러닝 탐구 보고서 · ${t(FIELD_FULL[w.field] || '')}</div>
+    <h1>${t(w.topic)}</h1>
+    <div class="rp-meta">학번 ${t(id)} · 작성일 ${new Date().toLocaleDateString('ko-KR')}</div>
+  </div>
+
+  <div class="rb"><h2>1. 핵심 기술 원리 분석</h2>
+    ${techs[0] ? `<h3>1-1. ${t(techs[0].name)}</h3>${p(techs[0].principle)}${has(techs[0].source) ? `<div class="rp-src">출처: ${t(techs[0].source)}</div>` : ''}` : ''}</div>
+  ${techs.slice(1).map((x, i) => `<div class="rb"><h3>1-${i + 2}. ${t(x.name)}</h3>${p(x.principle)}${has(x.source) ? `<div class="rp-src">출처: ${t(x.source)}</div>` : ''}</div>`).join('')}
+  <div class="rb"><h3>1-${techs.length + 1}. 기술 비교·분석</h3>
+    <table class="rp-t"><tbody>
+      <tr><th>공통점</th><td>${t(w.compare.common)}</td></tr>
+      <tr><th>차이점</th><td>${t(w.compare.diff)}</td></tr>
+      ${[w.compare.g1, w.compare.g2].filter(has).map((g, i) => `<tr><th>근거 ${i + 1}</th><td>${t(g)}</td></tr>`).join('')}
+    </tbody></table></div>
+
+  <div class="rb"><h2>2. 기술 발전 흐름과 활용 사례</h2><h3>2-1. 발전 흐름</h3>
+    <table class="rp-t"><thead><tr><th style="width:70px">연도</th><th>주요 사건·기술</th><th>의미</th></tr></thead><tbody>
+      ${tl.map(x => `<tr><td>${t(x.year)}</td><td>${t(x.event)}</td><td>${t(x.meaning)}</td></tr>`).join('')}
+    </tbody></table></div>
+  ${cases.map((x, i) => `<div class="rb"><h3>2-${i + 2}. 활용 사례: ${t(x.name)}</h3>${p(x.desc)}${has(x.source) ? `<div class="rp-src">출처: ${t(x.source)}</div>` : ''}</div>`).join('')}
+  <div class="rb"><h3>2-${cases.length + 2}. 최신 동향과 미래 전망</h3>
+    <p><b>동향</b> ${t(w.trend)}</p><p><b>전망</b> ${t(w.future)}</p>
+    ${[w.tg1, w.tg2].filter(has).map((g, i) => `<p class="rp-src">근거 ${i + 1}: ${t(g)}</p>`).join('')}</div>
+
+  <div class="rb"><h2>3. 딥러닝 활용 탐구</h2><h3>3-1. 실습 개요</h3>
+    <table class="rp-t"><tbody>${prRows.map(r => `<tr><th>${t(r[0])}</th><td>${t(r[1])}</td></tr>`).join('')}</tbody></table>
+    ${has(pr.process) ? `<p><b>실습 과정</b><br>${t(pr.process)}</p>` : ''}</div>
+  ${fl.map(f => `<div class="rb rp-fig"><img src="${esc(f.img)}" alt=""><div class="rp-cap"><b>그림 ${++fn}.</b> ${t(figCaption(f))}</div></div>`).join('')}
+  ${runs.length ? `<div class="rb"><div class="rp-cap" style="margin:0 0 4px"><b>표 1.</b> 설정을 바꿔 가며 학습한 실험 비교</div>
+    <table class="rp-t rp-sm"><thead><tr><th>#</th><th>데이터</th><th>잡음</th><th>은닉층×뉴런</th><th>활성화</th><th>학습률</th><th>에포크</th><th>훈련 정확도</th><th>테스트 정확도</th><th>테스트 손실</th></tr></thead><tbody>
+    ${runs.map((r, i) => `<tr><td>${i + 1}</td><td>${t(r.dataset)}</td><td>${t(r.noise)}</td><td>${t(r.layers)}×${t(r.neurons)}</td><td>${t(r.act)}</td><td>${t(r.lr)}</td><td>${t(r.epoch)}</td><td>${t(r.trainAcc)}%</td><td>${t(r.testAcc)}%</td><td>${t(r.testLoss)}</td></tr>`).join('')}
+    </tbody></table></div>` : ''}
+  <div class="rb"><h3>3-2. 결과의 의미</h3>${[w.mean1, w.mean2].filter(has).map(v => `<p>· ${t(v)}</p>`).join('')}
+    <h3>3-3. 한계점</h3>${[w.lim1, w.lim2].filter(has).map(v => `<p>· ${t(v)}</p>`).join('')}</div>
+
+  <div class="rb"><h2>4. 탐구 과정과 결론</h2><h3>4-1. 탐구 과정</h3>${p(w.report.process)}</div>
+  <div class="rb"><h3>4-2. 결과 및 결론</h3>${p(w.report.conclusion)}</div>
+
+  <div class="rb"><h2>참고문헌</h2><ol class="rp-refs">
+    ${refs.map(r => `<li>${t(r.author)}${has(r.title) ? `, 「${t(r.title)}」` : ''}${has(r.date) ? `, ${t(r.date)}` : ''}${has(r.url) ? `, <span class="rp-url">${t(r.url)}</span>` : ''}</li>`).join('')}
+  </ol></div>`;
+}
+function openReport(w, figs, id) {
+  $$('.rptov').forEach(x => x.remove());
+  const ov = document.createElement('div'); ov.className = 'rptov';
+  ov.innerHTML = `<div class="rpt-bar"><b>📄 보고서 미리보기</b><span class="muted" id="rptMsg">내용을 확인한 뒤 PDF로 내려받으세요.</span>
+      <button class="pri" id="rptPdf" style="margin-left:auto">📥 PDF 내려받기</button><button id="rptPrint">🖨 인쇄</button><button id="rptClose">닫기 ✕</button></div>
+    <div class="rpt-scroll"><div class="paper">${reportHtml(w, figs, id)}</div></div>`;
+  document.body.appendChild(ov);
+  $('#rptClose', ov).onclick = () => ov.remove();
+  $('#rptPrint', ov).onclick = () => {
+    document.body.classList.add('printing');
+    const done = () => { document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done); window.print(); setTimeout(done, 1500);
+  };
+  $('#rptPdf', ov).onclick = async () => {
+    const btn = $('#rptPdf', ov), msg = $('#rptMsg', ov);
+    btn.disabled = true; btn.textContent = 'PDF 만드는 중…';
+    try { await makePdf($('.paper', ov), `딥러닝보고서_${id}.pdf`, n => { msg.textContent = `페이지를 그리는 중… (${n})`; }); msg.textContent = 'PDF를 내려받았어요. 다운로드 폴더를 확인하세요.'; }
+    catch (e) { console.error(e); msg.textContent = 'PDF 도구를 불러오지 못했어요. [🖨 인쇄]를 누르고 대상을 "PDF로 저장"으로 고르세요.'; toast('PDF를 만들지 못했어요. 인쇄 → PDF로 저장을 이용하세요.', true); }
+    btn.disabled = false; btn.textContent = '📥 PDF 내려받기';
+  };
+}
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    if ([...document.scripts].some(x => x.src === src && x.dataset.ok)) return res();
+    const sc = document.createElement('script'); sc.src = src;
+    sc.onload = () => { sc.dataset.ok = 1; res(); }; sc.onerror = () => { sc.remove(); rej(new Error('스크립트를 불러오지 못함: ' + src)); };
+    document.head.appendChild(sc);
+  });
+}
+async function makePdf(paper, filename, onStep) {
+  for (const src of PDF_LIBS) await loadScript(src);
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true });
+  const PW = 210, PH = 297, M = 15, CW = PW - 2 * M, BOTTOM = PH - 16, SC = 2;
+  const blocks = $$('.rb', paper), pxPerMm = blocks[0].offsetWidth / CW;
+  let y = M;
+  for (let i = 0; i < blocks.length; i++) {
+    onStep && onStep(`${i + 1}/${blocks.length}`);
+    const cv = await window.html2canvas(blocks[i], { scale: SC, backgroundColor: '#ffffff', logging: false });
+    const hmm = cv.height / SC / pxPerMm;
+    if (y + hmm > BOTTOM && y > M) { doc.addPage(); y = M; }
+    if (y + hmm <= BOTTOM) { doc.addImage(cv.toDataURL('image/jpeg', 0.9), 'JPEG', M, y, CW, hmm); y += hmm; continue; }
+    // 한 페이지보다 긴 블록은 잘라서 이어 붙임
+    let off = 0;
+    while (off < cv.height) {
+      const h = Math.min(Math.floor((BOTTOM - y) * pxPerMm * SC), cv.height - off);
+      const part = document.createElement('canvas'); part.width = cv.width; part.height = h;
+      part.getContext('2d').drawImage(cv, 0, off, cv.width, h, 0, 0, cv.width, h);
+      doc.addImage(part.toDataURL('image/jpeg', 0.9), 'JPEG', M, y, CW, h / SC / pxPerMm);
+      off += h; y += h / SC / pxPerMm;
+      if (off < cv.height) { doc.addPage(); y = M; }
+    }
+  }
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(9); doc.setTextColor(140); doc.text(`- ${i} / ${n} -`, PW / 2, PH - 8, { align: 'center' }); }
+  doc.save(filename);
 }
 
 boot();
