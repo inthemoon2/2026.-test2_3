@@ -1135,7 +1135,7 @@ async function makePdf(paper, filename, onStep) {
   const pxPerMm = paper.offsetWidth / PW;                 // 화면 px → mm (종이 폭 = A4 폭)
   const top0 = paper.getBoundingClientRect().top;
   // 페이지를 나눠도 되는 위치(상자·문단·표 줄의 아래 끝)
-  const cuts = [...new Set($$('.rp-title, .card, .sec-h, .box, .grid2, .grid3, label.f, .pv, .figthumb, .figgrid, tr, .tlsvg, svg.venn, .t', paper)
+  const cuts = [...new Set($$('.rp-title, .card, .box, .grid2, .grid3, .pv, .figthumb, .figgrid, tr, .tlsvg, svg.venn', paper)
     .map(e => Math.round(e.getBoundingClientRect().bottom - top0 + 4)))].sort((a, b) => a - b);
   const total = paper.scrollHeight, firstH = (PH - M) * pxPerMm, nextH = (PH - 2 * M) * pxPerMm;
   const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true });
