@@ -55,6 +55,36 @@ function confirmBox(msg, okText = '확인') {
     $$('button', o).forEach(b => b.onclick = () => { o.remove(); res(b.dataset.v === '1'); });
   });
 }
+/* 한/영 키가 한글 상태에서 입력한 비밀번호를 영문 자판 값으로 되돌림 (예: ㅅㄷㅁ초ㄷㄱ → teacher) */
+const KO_CHO = 'rRseEfaqQtTdwWczxvg'.split('');
+const KO_JUNG = ['k', 'o', 'i', 'O', 'j', 'p', 'u', 'P', 'h', 'hk', 'ho', 'hl', 'y', 'n', 'nj', 'np', 'nl', 'b', 'm', 'ml', 'l'];
+const KO_JONG = ['', 'r', 'R', 'rt', 's', 'sw', 'sg', 'e', 'f', 'fr', 'fa', 'fq', 'ft', 'fx', 'fv', 'fg', 'a', 'q', 'qt', 't', 'T', 'd', 'w', 'c', 'z', 'x', 'v', 'g'];
+const KO_COMPAT = { 'ㄱ': 'r', 'ㄲ': 'R', 'ㄳ': 'rt', 'ㄴ': 's', 'ㄵ': 'sw', 'ㄶ': 'sg', 'ㄷ': 'e', 'ㄸ': 'E', 'ㄹ': 'f', 'ㄺ': 'fr', 'ㄻ': 'fa', 'ㄼ': 'fq', 'ㄽ': 'ft', 'ㄾ': 'fx', 'ㄿ': 'fv', 'ㅀ': 'fg', 'ㅁ': 'a', 'ㅂ': 'q', 'ㅃ': 'Q', 'ㅄ': 'qt', 'ㅅ': 't', 'ㅆ': 'T', 'ㅇ': 'd', 'ㅈ': 'w', 'ㅉ': 'W', 'ㅊ': 'c', 'ㅋ': 'z', 'ㅌ': 'x', 'ㅍ': 'v', 'ㅎ': 'g' };
+'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ'.split('').forEach((v, i) => KO_COMPAT[v] = KO_JUNG[i]);
+function koToEn(str) {
+  return [...String(str)].map(ch => {
+    const c = ch.charCodeAt(0);
+    if (c >= 0xAC00 && c <= 0xD7A3) { const n = c - 0xAC00; return KO_CHO[Math.floor(n / 588)] + KO_JUNG[Math.floor((n % 588) / 28)] + KO_JONG[n % 28]; }
+    return KO_COMPAT[ch] || ch;
+  }).join('');
+}
+const hasKo = v => /[\u3131-\u318E\uAC00-\uD7A3]/.test(v);
+/* 교사 비밀번호 확인: 그대로 시도 → 틀렸고 한글이 섞였으면 영문 자판 값으로 한 번 더 */
+async function callWithPw(action, pw, extra = {}) {
+  pw = String(pw || '').trim();
+  try { return await call(action, Object.assign({ password: pw }, extra)); }
+  catch (e) {
+    if (hasKo(pw) && /비밀번호/.test(e.message)) return await call(action, Object.assign({ password: koToEn(pw) }, extra));
+    throw e;
+  }
+}
+/* 비밀번호 칸에 한글이 들어가면 바로 알려 줌 */
+document.addEventListener('input', e => {
+  const i = e.target; if (!i.matches || !i.matches('#tpw,#ulpw')) return;
+  let w = i.parentElement.nextElementSibling;
+  if (!w || !w.classList.contains('kowarn')) { w = document.createElement('div'); w.className = 'kowarn warnline'; w.style.margin = '4px 0'; i.parentElement.after(w); }
+  w.textContent = hasKo(i.value) ? `⌨ 한글로 입력되고 있어요 → 영문으로 읽으면 "${koToEn(i.value)}" (한/영 키를 누르거나, 그대로 로그인해도 자동으로 바꿔 확인해요)` : '';
+});
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-eye]'); if (!b) return;
   const i = document.getElementById(b.dataset.eye); if (!i) return;
@@ -98,7 +128,7 @@ function renderLogin(tab = 'student') {
       <p class="muted">처음 접속하면 입력한 비밀번호가 등록됩니다. 2차시에도 같은 비밀번호를 사용하니 꼭 기억하세요.</p>
       <button class="pri" id="lgo" style="width:100%">시작하기</button>` : `
       <label class="f">교사 비밀번호</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="password" id="tpw" autocomplete="off" style="flex:1"><button type="button" class="sm" data-eye="tpw">👁 보기</button></div>
-      <p class="muted">${DEMO ? '데모 비밀번호: teacher1234' : 'Apps Script 스크립트 속성 TEACHER_PASSWORD 값 · 글자가 안 써지면 👁 보기를 누르고 입력하세요(한글 비밀번호는 보기 상태에서만 입력됨)'}</p>
+      <p class="muted">${DEMO ? '데모 비밀번호: teacher1234' : 'Apps Script 스크립트 속성 TEACHER_PASSWORD 값 · 👁 보기로 입력한 글자를 확인할 수 있어요'}</p>
       <button class="pri" id="tgo" style="width:100%">교사 화면 열기</button>`}
   </div>`;
   $$('.tabs button').forEach(b => b.onclick = () => renderLogin(b.dataset.t));
@@ -116,7 +146,7 @@ function renderLogin(tab = 'student') {
   } else {
     const go = async () => {
       try {
-        const r = await call('teacherLogin', { password: $('#tpw').value.trim() });
+        const r = await callWithPw('teacherLogin', $('#tpw').value);
         S.token = r.token; S.role = 'teacher'; sess({ token: r.token, role: 'teacher' });
         renderTeacher();
       } catch (e) { toast(e.message, true); }
@@ -663,7 +693,7 @@ function showLock() {
       <button class="pri" id="ulgo" style="width:100%">잠금 해제</button></div>`);
   o.id = 'lockOv';
   $('#ulgo', o).onclick = async () => {
-    try { const r = await call('unlockOnDevice', { password: $('#ulpw', o).value.trim(), excuseLast: $('#ulex', o).checked }); updateLock(r); toast('잠금이 해제되었습니다.'); }
+    try { const r = await callWithPw('unlockOnDevice', $('#ulpw', o).value, { excuseLast: $('#ulex', o).checked }); updateLock(r); toast('잠금이 해제되었습니다.'); }
     catch (e) { toast(e.message, true); }
   };
   clearInterval(lockPoll); lockPoll = setInterval(pollStatus, 5000);
