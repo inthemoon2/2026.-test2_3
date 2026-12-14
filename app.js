@@ -638,7 +638,10 @@ async function startQuiz(resume) {
       <span class="muted" style="margin-left:auto">답한 문항 <b id="qans">0</b>/${d.questions.length} · 이탈 <b id="lcnt">${d.lock.sinceUnlock}</b>/${d.lock.limit}</span>
       ${fs ? '' : '<button class="sm" id="fsBtn">전체화면</button>'}</div></div>
     ${d.questions.map((q, i) => questionHtml(q, i)).join('')}
-    <div class="row"><button class="pri" id="qsub" style="margin-left:auto">답안 제출</button></div></div>`;
+    </div>
+    <div class="savebar"><span class="st" id="qsst">${Object.keys(d.answers || {}).length ? '이전에 저장한 답안을 불러왔어요' : '아직 저장 전'}</span>
+      <span class="muted">· 입력하면 자동 저장돼요</span>
+      <button id="qsave" style="margin-left:auto">💾 저장</button><button class="pri" id="qsub">✅ 답안 제출</button></div>`;
   if ($('#fsBtn')) $('#fsBtn').onclick = async () => { S.quiz.fs = await enterFullscreen(); if (S.quiz.fs) $('#fsBtn').remove(); };
   d.questions.forEach(q => { fillAnswer(q, S.quiz.ans[q.id]); if (q.type === 'order') bindSort(q); });
   $$('#qdots a').forEach(a => a.onclick = e => { e.preventDefault(); $('#q_' + a.dataset.q).scrollIntoView({ behavior: 'smooth' }); });
@@ -648,9 +651,11 @@ async function startQuiz(resume) {
     const b = e.target.closest('.chipset button'); if (!b) return;
     $$('button', b.parentElement).forEach(x => x.classList.toggle('on', x === b)); onAnswer({ target: b });
   });
+  $('#qsave').onclick = () => saveAnswersNow(true);
   $('#qsub').onclick = async () => {
     const n = answeredCount(), t = S.quiz.q.length;
-    if (await confirmBox((n < t ? `아직 ${t - n}문항에 답하지 않았어요.\n` : '') + '답안을 제출할까요? 제출 후에는 수정할 수 없습니다.', '제출')) submitQuiz();
+    const left = Math.max(0, Math.floor((S.quiz.deadline - (Date.now() + S.quiz.offset)) / 60000));
+    if (await confirmBox((n < t ? `아직 ${t - n}문항에 답하지 않았어요.\n` : '') + `남은 시간이 ${left}분 있어요. 지금 제출할까요?\n제출 후에는 수정할 수 없습니다.`, '제출')) submitQuiz();
   };
   updateDots();
   attachGuards();
@@ -725,7 +730,23 @@ function onAnswer() {
   S.quiz.q.forEach(q => S.quiz.ans[q.id] = readAnswer(q));
   updateDots();
   clearTimeout(S.quiz.saveT);
-  S.quiz.saveT = setTimeout(() => call('saveAnswers', { answers: S.quiz.ans }).then(r => { if (r.autoSubmitted) afterSubmit(); }).catch(e => toast(e.message, true)), 1500);
+  const st = $('#qsst'); if (st) st.textContent = '입력 중…';
+  S.quiz.saveT = setTimeout(() => saveAnswersNow(false), 1500);
+}
+/* 답안 저장 (자동 1.5초 후 / 💾 저장 버튼) */
+async function saveAnswersNow(manual) {
+  if (!S.quiz || !S.quiz.active) return;
+  clearTimeout(S.quiz.saveT);
+  S.quiz.q.forEach(q => S.quiz.ans[q.id] = readAnswer(q));
+  const st = $('#qsst'), btn = $('#qsave');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await call('saveAnswers', { answers: S.quiz.ans });
+    if (r.autoSubmitted) return afterSubmit();
+    if (st) st.textContent = '✓ 저장됨 ' + fmtTime(r.saved || Date.now());
+    if (manual) toast('답안을 저장했어요.');
+  } catch (e) { if (st) st.textContent = '저장 실패 — ' + e.message; toast(e.message, true); }
+  finally { if (btn) btn.disabled = false; }
 }
 function tick() {
   if (!S.quiz) return;
