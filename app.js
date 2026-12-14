@@ -216,8 +216,8 @@ async function renderStudentHome() {
       ${!st.wsOpen && !m.wsSubmitted ? '<p class="muted">지금은 작성 시간이 아닙니다(읽기 전용).</p>' : ''}
     </div>
     <div class="card stepcard"><span class="num">2</span><h2>2차시 · 이해도 평가 ${qState}</h2>
-      <p class="muted">내가 쓴 활동지를 바탕으로 만들어진 8문항을 풉니다. 활동지는 볼 수 없고, 다른 창 이동·복사·붙여넣기는 이탈로 기록됩니다.</p>
-      ${m.quizStatus === 'submitted' ? `<p>🎉 제출 완료! 수고했어요.</p>${m.quizResult ? '<ul>' + m.quizResult.map(r => `<li>${esc(r.name)}: ${esc(r.quiz || '-')}</li>`).join('') + '</ul>' : ''}`
+      <p class="muted">핵심 기술 원리와 딥러닝 활용 탐구에 대한 서술형 4문항을 풉니다. 활동지는 볼 수 없고, 다른 창 이동·복사·붙여넣기는 이탈로 기록됩니다.</p>
+      ${m.quizStatus === 'submitted' ? `<p>🎉 제출 완료! 수고했어요.</p>${m.quizResult ? '<ul>' + m.quizResult.filter(r => r.quiz && r.quiz !== '-').map(r => `<li>${esc(r.name)}: ${esc(r.quiz)} 정답</li>`).join('') + '</ul>' : ''}`
         : st.quizOpen ? `<button class="pri" id="goQuiz">이해도 평가 안내 보기</button>` : '<p class="muted">선생님이 평가를 열면 시작할 수 있습니다. <button class="sm" id="rf">새로고침</button></p>'}
     </div>
   </div>`;
@@ -600,10 +600,11 @@ function quizIntro() {
   $('#app').innerHTML = `<div class="card">
     <h2>2차시 · 이해도 평가 안내</h2>
     <ul>
-      <li>내가 1차시에 작성한 활동지 내용을 바탕으로 <b>평가 요소별 2문항씩, 총 8문항</b>이 출제됩니다.</li>
-      <li>문항 유형: 원리-기술 연결하기, 발전 흐름 순서 맞추기(끌어서 정렬), 서술형, 객관식</li>
+      <li><b>서술형 4문항</b>입니다. ① 핵심 기술 3가지와 원리 ② 기술 간 공통점·차이점과 근거 ③ 딥러닝 실험 기록 ④ 결과의 의미와 한계</li>
+      <li>1차시에 내가 쓴 활동지 내용과 비교해 채점합니다. 활동지는 볼 수 없으니 <b>이해한 내용을 내 말로</b> 쓰세요.</li>
+      <li>'기술 발전 흐름·활용 사례'와 '보고서 작성·발표'는 문제가 없고, 활동지 점수가 그대로 반영됩니다.</li>
       <li>제한 시간은 <b>${st.quizMinutes}분</b>이며, 시간이 끝나면 자동 제출됩니다.</li>
-      <li>평가 요소별로 틀린 문항 1개마다 해당 요소 점수가 <b>한 급간씩</b> 내려갑니다.</li>
+      <li>틀린 문항 1개마다 해당 평가 요소(핵심 기술 원리 / 딥러닝 활용 탐구) 점수가 <b>한 급간씩</b> 내려갑니다.</li>
       <li>다른 탭·창으로 이동, 전체화면 해제, 복사·붙여넣기, 새로고침은 <b>이탈로 기록</b>됩니다.</li>
       <li>이탈이 <b>${st.leaveLimit}회</b> 기록되면 평가가 잠기고, 선생님이 확인 후 해제합니다. 실수로 이탈했다면 손을 들고 선생님께 말하세요.</li>
       <li>시작하면 활동지는 자동으로 제출되어 더 이상 수정할 수 없습니다.</li>
@@ -664,6 +665,8 @@ function questionHtml(q, i) {
   if (q.type === 'match') body = q.items.map((t, k) => `<div class="item"><div>📄 ${esc(t)}</div><div class="chipset" data-q="${q.id}" data-k="${k}">${q.options.map(o => `<button type="button" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`).join('');
   if (q.type === 'order') body = `<p class="muted" style="margin:0 0 4px">카드를 끌어서 옮기거나 ▲▼ 버튼으로 순서를 바꾸세요. 위가 가장 먼저입니다.</p><ul class="sortlist" data-q="${q.id}">${q.items.map((t, k) => `<li draggable="true" data-k="${k}"><span class="rk"></span><span class="tx">${esc(t)}</span><span class="mv"><button type="button" data-mv="-1">▲</button><button type="button" data-mv="1">▼</button></span></li>`).join('')}</ul>`;
   if (q.type === 'keyword') body = `<textarea data-q="${q.id}" spellcheck="false" autocomplete="off" placeholder="내 말로 직접 작성하세요" style="min-height:90px"></textarea>`;
+  if (q.type === 'essay') body = `${q.guide ? `<div class="guide" style="margin-top:4px">💡 ${esc(q.guide)}</div>` : ''}${(q.parts || []).map((pt, k) =>
+    `<label class="f">${esc(pt.label)}</label><textarea data-q="${q.id}" data-k="${k}" spellcheck="false" autocomplete="off" placeholder="${esc(pt.ph || '')}" style="min-height:${q.parts.length > 3 ? 64 : 80}px"></textarea>`).join('')}`;
   return `<div class="q" id="q_${q.id}" data-qid="${q.id}"><div class="qn">${i + 1}. <span class="pill">${EL_NAME[q.el]}</span> ${esc(q.prompt)}</div>${body}</div>`;
 }
 function renumber(ul) { $$('li', ul).forEach((li, i) => $('.rk', li).textContent = i + 1); }
@@ -693,12 +696,14 @@ function fillAnswer(q, a) {
     lis.slice().sort((x, y) => Number(a[x.dataset.k]) - Number(a[y.dataset.k])).forEach(li => ul.appendChild(li));
   }
   if (q.type === 'keyword') $('textarea', box).value = a;
+  if (q.type === 'essay' && Array.isArray(a)) $$('textarea', box).forEach(t => { t.value = a[+t.dataset.k] || ''; });
 }
 function readAnswer(q) {
   const box = $(`#q_${q.id}`);
   if (q.type === 'mc') { const r = $('input:checked', box); return r ? Number(r.value) : null; }
   if (q.type === 'match') return $$('.chipset', box).map(cs => { const b = $('button.on', cs); return b ? b.dataset.v : ''; });
   if (q.type === 'order') { const r = []; $$('li', box).forEach((li, i) => r[+li.dataset.k] = String(i + 1)); return r; }
+  if (q.type === 'essay') return $$('textarea', box).map(t => t.value);
   return $('textarea', box).value;
 }
 function isAnswered(q) {
@@ -706,6 +711,7 @@ function isAnswered(q) {
   if (q.type === 'mc') return a !== null;
   if (q.type === 'match') return a.every(x => x);
   if (q.type === 'order') return !!S.quiz.touched[q.id];
+  if (q.type === 'essay') return a.every(x => x.trim().length > 0);
   return a.trim().length > 0;
 }
 function answeredCount() { return S.quiz.q.filter(isAnswered).length; }
@@ -1061,7 +1067,8 @@ function quizReview(q, i, d) {
   if (q.type === 'match') body = q.items.map((t, k) => `<div class="ans" style="margin:4px 0">${esc(t)}<br>→ 학생: <b class="${(a || [])[k] === q.key[k] ? 'ok-t' : 'bad-t'}">${esc((a || [])[k] || '미선택')}</b> / 정답: ${esc(q.key[k])}</div>`).join('');
   if (q.type === 'order') body = q.items.map((t, k) => ({ t, k, r: Number((a || [])[k]) || 99 })).sort((x, y) => x.r - y.r).map(x => `<div>${x.r === 99 ? '-' : x.r}번째 · ${esc(x.t)} <span class="muted">(연도 ${esc(q.key[x.k])})</span></div>`).join('');
   if (q.type === 'keyword') body = `<div class="ans">${esc(a || '(무응답)')}</div>`;
-  return `<div class="q" style="margin-top:8px"><div class="qn">${i + 1}. <span class="pill">${EL_NAME[q.el]}</span> <span class="pill">${{ mc: '객관식', match: '원리-기술 연결', order: '순서 배열', keyword: '서술형(핵심어 자동채점)' }[q.type]}</span> ${esc(q.prompt)}</div>
+  if (q.type === 'essay') body = (q.parts || []).map((pt, k) => `<div style="margin:6px 0 2px"><b>${esc(pt.label)}</b></div><div class="ans">${esc((Array.isArray(a) && a[k]) || '(무응답)')}</div>`).join('');
+  return `<div class="q" style="margin-top:8px"><div class="qn">${i + 1}. <span class="pill">${EL_NAME[q.el]}</span> <span class="pill">${{ mc: '객관식', match: '원리-기술 연결', order: '순서 배열', keyword: '서술형(핵심어 자동채점)', essay: '서술형(활동지 비교 자동채점)' }[q.type]}</span> ${esc(q.prompt)}</div>
     ${body}
     ${submitted ? `<div class="row" style="margin-top:8px">자동채점: ${res && res.ok ? '<span class="ok-t">정답</span>' : '<span class="bad-t">오답</span>'} ${res && res.detail ? `<span class="muted">${esc(res.detail)}</span>` : ''}
       <span style="margin-left:auto">교사 판정
