@@ -21,7 +21,7 @@ async function call(action, payload = {}) {
   try {
     // text/plain: 사전 요청(preflight) 없이 Apps Script로 보내기 위함
     res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, payload }), signal: ctl.signal, redirect: 'follow' });
-  } catch (e) { throw new Error('서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요.'); }
+  } catch (e) { throw new Error('서버(Apps Script)에 연결할 수 없습니다. 인터넷 연결 또는 웹앱 배포(새 버전, 액세스: 모든 사용자)를 확인하세요.'); }
   finally { clearTimeout(t); }
   const r = await res.json().catch(() => null);
   if (!r) throw new Error('서버 응답 오류 (웹앱 배포 설정을 확인하세요)');
