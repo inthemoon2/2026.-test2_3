@@ -88,7 +88,7 @@ document.addEventListener('input', e => {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-eye]'); if (!b) return;
   const i = document.getElementById(b.dataset.eye); if (!i) return;
-  const show = i.type === 'password'; i.type = show ? 'text' : 'password';
+  const show = i.classList.contains('masked'); i.classList.toggle('masked', !show);
   b.textContent = show ? '🙈 숨기기' : '👁 보기'; i.focus();
 });
 function setWho(html) { $('#who').innerHTML = html; }
@@ -124,10 +124,10 @@ function renderLogin(tab = 'student') {
     <div class="tabs"><button data-t="student" class="${tab === 'student' ? 'on' : ''}">학생</button><button data-t="teacher" class="${tab === 'teacher' ? 'on' : ''}">교사</button></div>
     ${tab === 'student' ? `
       <label class="f">학번 (숫자 4자리, 예: 2315)</label><input type="text" id="lid" inputmode="numeric" maxlength="4" autocomplete="off">
-      <label class="f">비밀번호 (숫자 4자리)</label><input type="password" id="lpin" inputmode="numeric" maxlength="4">
+      <label class="f">비밀번호 (숫자 4자리)</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="text" class="masked" id="lpin" inputmode="numeric" maxlength="4" autocomplete="off" spellcheck="false" style="flex:1"><button type="button" class="sm" data-eye="lpin">👁 보기</button></div>
       <p class="muted">처음 접속하면 입력한 비밀번호가 등록됩니다. 2차시에도 같은 비밀번호를 사용하니 꼭 기억하세요.</p>
       <button class="pri" id="lgo" style="width:100%">시작하기</button>` : `
-      <label class="f">교사 비밀번호</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="password" id="tpw" autocomplete="off" style="flex:1"><button type="button" class="sm" data-eye="tpw">👁 보기</button></div>
+      <label class="f">교사 비밀번호</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="text" class="masked" id="tpw" autocomplete="off" spellcheck="false" style="flex:1"><button type="button" class="sm" data-eye="tpw">👁 보기</button></div>
       <p class="muted">${DEMO ? '데모 비밀번호: teacher1234' : 'Apps Script 스크립트 속성 TEACHER_PASSWORD 값 · 👁 보기로 입력한 글자를 확인할 수 있어요'}</p>
       <button class="pri" id="tgo" style="width:100%">교사 화면 열기</button>`}
   </div>`;
@@ -142,6 +142,7 @@ function renderLogin(tab = 'student') {
       } catch (e) { toast(e.message, true); $('#lgo').disabled = false; }
     };
     $('#lgo').onclick = go; $('#lpin').onkeydown = e => e.key === 'Enter' && go();
+    $('#lpin').oninput = e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); };
     $('#lid').oninput = e => { e.target.value = e.target.value.replace(/\D/g, ''); if (e.target.value.length === 4) $('#lpin').focus(); };
   } else {
     const go = async () => {
@@ -688,7 +689,7 @@ function showLock() {
     <p>이탈이 ${S.quiz.lock.limit}회 기록되었습니다.<br><b>손을 들어 선생님께 알리세요.</b></p>
     <p class="muted">선생님이 교사 화면에서 해제하거나, 이 자리에서 교사 비밀번호로 해제할 수 있습니다. 잠긴 동안에도 시간은 흐릅니다.</p>
     <div style="text-align:left;border-top:1px solid var(--line);padding-top:10px;margin-top:10px">
-      <label class="f">교사 비밀번호 (선생님 입력)</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="password" id="ulpw" autocomplete="off" style="flex:1"><button type="button" class="sm" data-eye="ulpw">👁 보기</button></div>
+      <label class="f">교사 비밀번호 (선생님 입력)</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input type="text" class="masked" id="ulpw" autocomplete="off" spellcheck="false" style="flex:1"><button type="button" class="sm" data-eye="ulpw">👁 보기</button></div>
       <label class="switch" style="margin:6px 0"><input type="checkbox" id="ulex" checked> 마지막 이탈을 실수로 인정(횟수에서 제외)</label>
       <button class="pri" id="ulgo" style="width:100%">잠금 해제</button></div>`);
   o.id = 'lockOv';

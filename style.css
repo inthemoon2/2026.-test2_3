@@ -165,3 +165,6 @@ table.score tr.click:hover td{background:#f7f9ff;cursor:pointer}
 .ans{background:#f7f8fa;border-radius:8px;padding:8px 10px;white-space:pre-wrap}
 .ok-t{color:var(--ok);font-weight:700} .bad-t{color:var(--bad);font-weight:700}
 .switch{display:flex;align-items:center;gap:6px;font-size:14px}
+
+/* 비밀번호 가림: type=password 대신 사용 (키보드 보안 프로그램이 비밀번호 칸 입력을 가로채는 문제 회피) */
+.masked{-webkit-text-security:disc;text-security:disc}
