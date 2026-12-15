@@ -270,12 +270,11 @@ function checks(w) {
     { sec: 2, ic: '🏙️', t: '실생활 사례 2가지', ok: w.cases.filter(c => L(c.name) && L(c.desc) >= 20).length >= 2 },
     { sec: 2, ic: '🔭', t: '동향·전망과 근거 2가지', ok: L(w.trend) >= 20 && L(w.future) >= 20 && [w.tg1, w.tg2].filter(g => L(g) >= 15).length >= 2 },
     { sec: 3, ic: '🧪', t: '직접 실습 + 결과 수치', ok: w.practice.status === 'done' && [w.practice.acc, w.practice.loss, w.practice.otherVal].some(v => /\d/.test(v)) },
-    { sec: 3, ic: '💡', t: '결과의 의미와 한계점', ok: [w.mean1, w.mean2].some(g => L(g) >= 15) && [w.lim1, w.lim2].some(g => L(g) >= 15) },
-    { sec: 4, ic: '📝', t: '탐구 과정·결론 정리', ok: L(w.report.process) >= 30 && L(w.report.conclusion) >= 30 }
+    { sec: 3, ic: '💡', t: '결과의 의미와 한계점', ok: [w.mean1, w.mean2].some(g => L(g) >= 15) && [w.lim1, w.lim2].some(g => L(g) >= 15) }
   ];
 }
 function progressOf(w) { const c = checks(w), on = c.filter(x => x.ok).length; return { on, total: c.length, pct: c.length ? Math.round(on / c.length * 100) : 0 }; }
-const SECS = ['기본 정보', '핵심 기술 원리', '발전 흐름·사례', '딥러닝 탐구', '보고서'];
+const SECS = ['기본 정보', '핵심 기술 원리', '발전 흐름·사례', '딥러닝 탐구'];
 
 function worksheetHtml(ro) {
   const w = S.ws, h = FIELD_HINT[w.field] || { tech: '분야를 먼저 선택하면 예시가 표시됩니다.', prac: '' };
@@ -359,14 +358,6 @@ function worksheetHtml(ro) {
       </div></div>
     <div class="grid2"><div>${F('mean1', '결과의 의미 ①', o({ ta: 1 }))}</div><div>${F('mean2', '결과의 의미 ②', o({ ta: 1 }))}</div></div>
     <div class="grid2"><div>${F('lim1', '한계점 ①', o({ ta: 1 }))}</div><div>${F('lim2', '한계점 ②', o({ ta: 1 }))}</div></div>
-  </div>
-
-  <div class="card" id="sec4">
-    <div class="sec-h"><h2>4. 보고서 구성</h2><span class="pts">15점</span></div>
-    ${rubricGuide(3)}
-    <p class="muted">보고서 형식: <b>주제</b>(0번에 작성) · <b>탐구 과정</b> · <b>결과</b>. 발표는 수업 시간에 따로 평가합니다.</p>
-    ${F('report.process', '탐구 과정 요약', o({ ta: 1, h: 90 }))}
-    ${F('report.conclusion', '결과 및 결론', o({ ta: 1, h: 90 }))}
   </div>`;
 }
 
