@@ -243,3 +243,15 @@ a.btnlink{display:inline-block;padding:7px 12px;border:1px solid #d3d9e6;border-
 .mchip{display:inline-block;padding:2px 8px;margin:2px 3px 2px 0;border-radius:999px;background:#f1f3f7;font-size:13px;font-variant-numeric:tabular-nums}
 .mchip.go{background:var(--warn-soft);cursor:pointer}
 .mchip.go:hover{outline:1px solid var(--warn)}
+/* 교사 점수표: 제목줄 고정 (표 안에서 위아래로 스크롤) */
+/* 점수표는 화면(페이지) 기준으로 제목줄이 상단 바 바로 아래에 붙어 따라옴 */
+.tblwrap.tall{overflow:visible}
+.tblwrap.tall table.score thead th{position:sticky;top:var(--hdrH,48px);z-index:5;background:#f0f2f6;box-shadow:inset 0 -2px 0 #c9cfdb, 0 2px 4px rgba(0,0,0,.06)}
+/* 맨 위로 버튼 */
+#toTop{display:none;position:fixed;right:18px;bottom:22px;z-index:60;flex-direction:column;align-items:center;gap:1px;
+  width:58px;height:58px;border-radius:50%;border:none;background:#2f5bea;color:#fff;font-size:16px;line-height:1;cursor:pointer;
+  box-shadow:0 4px 14px rgba(31,45,90,.28);justify-content:center}
+#toTop span{font-size:10px;font-weight:600}
+#toTop:hover{background:#2248c9}
+body:has(#app.wide) #toTop{display:flex}
+@media print{#toTop{display:none!important}}

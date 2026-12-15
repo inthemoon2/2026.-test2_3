@@ -133,6 +133,16 @@ document.addEventListener('click', e => {
   b.textContent = st.show ? '🙈 숨기기' : '👁 보기'; document.getElementById(b.dataset.eye).focus();
 });
 function setWho(html) { $('#who').innerHTML = html; }
+/* 교사 화면: 오른쪽 아래 '맨 위로' 버튼 (교사 화면에서만 보임) */
+(function addToTop() {
+  const b = document.createElement('button');
+  b.id = 'toTop'; b.type = 'button'; b.title = '맨 위로'; b.setAttribute('aria-label', '맨 위로 이동');
+  b.innerHTML = '▲<span>맨 위로</span>';
+  b.onclick = () => { window.scrollTo({ top: 0, behavior: 'smooth' }); const t = document.getElementById('tbl'); };
+  document.body.appendChild(b);
+  const setH = () => { const h = document.querySelector('header.top'); if (h) document.documentElement.style.setProperty('--hdrH', Math.round(h.getBoundingClientRect().height) + 'px'); };
+  setH(); window.addEventListener('resize', setH);
+})();
 function logout() { S.token = null; S.role = null; clearTimers(); detachGuards(); sess(null); renderLogin(); }
 
 /* ═════════════ 시작 · 로그인 ═════════════ */
@@ -943,7 +953,7 @@ async function renderTeacher() {
       <label class="switch"><input type="checkbox" id="autoR" ${T.auto ? 'checked' : ''}> 15초 자동 새로고침</label>
       <span style="margin-left:auto" class="row"><button id="rf">새로고침</button><button id="csv">CSV 내려받기</button>${DEMO ? '' : '<button id="sheetOut">점수표 시트에 저장</button>'}</span></div>
       <div class="legend"><span class="sc"><span class="a">가 = 가채점(자동)</span></span><span class="sc"><span class="r">재 = 교사 재검</span></span><span>이해 = 이해도 평가 정답 수</span><span class="sc"><span class="d">감 = 이해도 감점(급간 하향)</span></span><span><b>= 최종</b></span></div>
-      <div class="tblwrap" id="tbl">불러오는 중…</div></div>`;
+      <div class="tblwrap tall" id="tbl">불러오는 중…</div></div>`;
   $('#flt').oninput = e => { T.filter = e.target.value.trim(); drawTable(); };
   $('#autoR').onchange = e => { T.auto = e.target.checked; };
   $('#rf').onclick = loadTeacher;
