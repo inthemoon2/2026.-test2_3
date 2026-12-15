@@ -231,3 +231,7 @@ ul.todo a{color:var(--pri)}
 .paper .guide,.paper [data-hint],.paper [data-tlwarn],.paper .cnt{display:none}
 .paper .rp-title{margin-bottom:14px}
 .paper .rp-runs{font-size:12px}.paper .rp-runs td,.paper .rp-runs th{padding:4px 5px;text-align:center}
+/* 코랩 결과 그림 올리기 */
+.upbox{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:10px;border:2px dashed #c9d3e6;border-radius:10px;outline:none}
+.upbox:focus,.upbox.on{border-color:var(--pri);background:var(--pri-soft)}
+a.btnlink{display:inline-block;padding:7px 12px;border:1px solid #d3d9e6;border-radius:8px;text-decoration:none;color:inherit;background:#fff}

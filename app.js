@@ -165,7 +165,7 @@ function renderLogin(tab = 'student') {
     <div class="tabs"><button data-t="student" class="${tab === 'student' ? 'on' : ''}">학생</button><button data-t="teacher" class="${tab === 'teacher' ? 'on' : ''}">교사</button></div>
     ${tab === 'student' ? `
       <label class="f">학번 (숫자 4자리, 예: 2315)</label><input type="text" id="lid" inputmode="numeric" maxlength="4" autocomplete="off">
-      <label class="f">비밀번호 (숫자 4자리) — 칸을 누르고 키보드로 입력하거나 아래 숫자 버튼 사용</label>${secretBox('lpin', { digits: true, max: 4, label: '학생 비밀번호' })}
+      <label class="f">비밀번호 (숫자 4자리) — 칸을 누르고 키보드로 입력</label>${secretBox('lpin', { digits: true, max: 4, label: '학생 비밀번호' })}
       <p class="muted">처음 접속하면 입력한 비밀번호가 등록됩니다. 2차시에도 같은 비밀번호를 사용하니 꼭 기억하세요.</p>
       <button class="pri" id="lgo" style="width:100%">시작하기</button>` : `
       <label class="f">교사 비밀번호 — 칸을 누르고 입력 (한/영 상태와 상관없이 영문으로 입력돼요)</label>${secretBox('tpw', { label: '교사 비밀번호' })}
@@ -271,8 +271,7 @@ function checks(w) {
     { sec: 2, ic: '🔭', t: '동향·전망과 근거 2가지', ok: L(w.trend) >= 20 && L(w.future) >= 20 && [w.tg1, w.tg2].filter(g => L(g) >= 15).length >= 2 },
     { sec: 3, ic: '🧪', t: '직접 실습 + 결과 수치', ok: w.practice.status === 'done' && [w.practice.acc, w.practice.loss, w.practice.otherVal].some(v => /\d/.test(v)) },
     { sec: 3, ic: '💡', t: '결과의 의미와 한계점', ok: [w.mean1, w.mean2].some(g => L(g) >= 15) && [w.lim1, w.lim2].some(g => L(g) >= 15) },
-    { sec: 4, ic: '📝', t: '탐구 과정·결론 정리', ok: L(w.report.process) >= 30 && L(w.report.conclusion) >= 30 },
-    { sec: 4, ic: '📚', t: '참고문헌 2개 정확히 표기', ok: w.refs.filter(r => L(r.author) && L(r.title) && (L(r.url) || L(r.date))).length >= 2 }
+    { sec: 4, ic: '📝', t: '탐구 과정·결론 정리', ok: L(w.report.process) >= 30 && L(w.report.conclusion) >= 30 }
   ];
 }
 function progressOf(w) { const c = checks(w), on = c.filter(x => x.ok).length; return { on, total: c.length, pct: c.length ? Math.round(on / c.length * 100) : 0 }; }
@@ -332,6 +331,15 @@ function worksheetHtml(ro) {
     ${ro ? '' : `<div data-chips="s3">${searchChips('s3')}</div>
     <div class="row" style="margin:8px 0"><button id="labBtn">🧪 브라우저 딥러닝 실험실 열기</button><span class="muted">신경망 설정을 바꿔 가며 정확도·손실값을 직접 측정해 볼 수 있어요.</span></div>
     <div id="labBox" class="hidden" style="margin-bottom:12px"></div>`}
+    ${ro && !L(S.ws.practice.colab) ? '' : `<div class="box"><div class="t">📓 코랩(Colab) 등 다른 도구로 실습했다면</div>
+      ${F('practice.colab', '코랩 노트북 공유 링크', o({ ph: 'https://colab.research.google.com/drive/...' }))}
+      ${ro ? '' : `<p class="muted" style="margin:4px 0 0" data-colabmsg>코랩에서 <b>공유 → 일반 액세스: 링크가 있는 모든 사용자(뷰어)</b>로 바꾼 뒤 링크를 복사해 붙여 넣으세요.</p>
+      <div class="upbox" id="upBox" tabindex="0">
+        <button id="upBtn">🖼 결과 그림 올리기</button>
+        <span class="muted">정확도·손실 그래프, 실행 결과 화면 등을 캡처(<b>Win+Shift+S</b>)한 뒤 이 상자를 누르고 <b>Ctrl+V</b>로 붙여 넣어도 돼요.</span>
+        <input type="file" id="upFile" accept="image/*" class="hidden">
+      </div>`}
+    </div>`}
     <div class="box"><div class="t">🖼 보고서에 들어갈 실험 그림 (최대 2개)</div><div id="figPanel"></div></div>
     <div class="grid2">
       <div>${F('practice.tool', '실습 도구·환경', o({ ph: '예) Teachable Machine / Google Colab + Keras' }))}</div>
@@ -356,14 +364,9 @@ function worksheetHtml(ro) {
   <div class="card" id="sec4">
     <div class="sec-h"><h2>4. 보고서 구성</h2><span class="pts">15점</span></div>
     ${rubricGuide(3)}
-    <p class="muted">보고서 형식: <b>주제</b>(0번에 작성) · <b>탐구 과정</b> · <b>결과</b> · <b>참고문헌</b>. 발표는 수업 시간에 따로 평가합니다.</p>
+    <p class="muted">보고서 형식: <b>주제</b>(0번에 작성) · <b>탐구 과정</b> · <b>결과</b>. 발표는 수업 시간에 따로 평가합니다.</p>
     ${F('report.process', '탐구 과정 요약', o({ ta: 1, h: 90 }))}
     ${F('report.conclusion', '결과 및 결론', o({ ta: 1, h: 90 }))}
-    <div class="box"><div class="t">참고문헌 (저자/기관, 제목, 발행일 또는 접속일, URL)</div>
-      ${[0, 1, 2, 3].map(i => `<div class="grid3" style="grid-template-columns:1fr 1.4fr .8fr 1.4fr">
-        <div>${F(`refs.${i}.author`, i ? '' : '저자·기관', o())}</div><div>${F(`refs.${i}.title`, i ? '' : '제목', o())}</div>
-        <div>${F(`refs.${i}.date`, i ? '' : '날짜', o({ ph: '2026.12.14' }))}</div><div>${F(`refs.${i}.url`, i ? '' : 'URL', o())}</div></div>`).join('')}
-    </div>
   </div>`;
 }
 
@@ -488,7 +491,7 @@ async function renderWorksheet() {
     ${ro ? '' : `<div class="savebar"><span class="st" id="sst">${S.me.wsSaved ? '저장됨 ' + fmtTime(S.me.wsSaved) : '아직 저장 전'}</span>
       <button id="saveNow" style="margin-left:auto">지금 저장</button><button class="pri" id="submitWs">최종 제출</button></div>`}`;
   const root = $('#wsRoot');
-  S.figs = S.me.figs || [null, null]; renderFigPanel(ro);
+  S.figs = S.me.figs || [null, null]; renderFigPanel(ro); if (!ro) bindUpload(root);
   prevOn = null; updateProgress(); drawTimeline(root); drawVenn(root);
   $$('a[href^="#sec"]').forEach(a => a.onclick = e => { e.preventDefault(); const t = $(a.getAttribute('href')); if (t) t.scrollIntoView({ behavior: 'smooth' }); });
   if (ro) return;
@@ -516,13 +519,13 @@ async function renderWorksheet() {
   };
 }
 /* ── 보고서 그림(실험실 결과) ── */
-function figCaption(f) { const m = f.meta || {}; return `${m.dataset} 데이터 분류 실험 (은닉층 ${m.layers}개×뉴런 ${m.neurons}개, ${m.act}, 학습률 ${m.lr}, ${m.epoch}에포크) — 테스트 정확도 ${m.testAcc}%`; }
+function figCaption(f) { if (f.src === 'upload') return f.caption || '직접 실습 결과 화면'; const m = f.meta || {}; return `${m.dataset} 데이터 분류 실험 (은닉층 ${m.layers}개×뉴런 ${m.neurons}개, ${m.act}, 학습률 ${m.lr}, ${m.epoch}에포크) — 테스트 정확도 ${m.testAcc}%`; }
 function figPanelHtml(figs, ro) {
   figs = figs || [null, null];
   return figs.some(Boolean)
     ? `<div class="figgrid">${figs.map((f, i) => f ? `<figure class="figthumb"><img src="${f.img}" alt="실험 그림 ${i + 1}"><figcaption><b>그림 ${i + 1}.</b> ${esc(figCaption(f))}</figcaption>
         ${ro ? '' : `<button class="sm" data-delfig="${i}">삭제</button>`}</figure>` : `<div class="figempty">그림 ${i + 1} 자리 (비어 있음)</div>`).join('')}</div>`
-    : '<p class="muted" style="margin:0">아직 없어요. 실험실에서 학습한 뒤 <b>📋 기록</b> 또는 비교표의 <b>기록</b>을 누르면 결정 경계·손실 그래프가 그림으로 저장되어 보고서에 들어갑니다.</p>';
+    : '<p class="muted" style="margin:0">아직 없어요. 실험실에서 학습한 뒤 <b>📋 기록</b>을 누르거나, 위의 <b>🖼 결과 그림 올리기</b>로 코랩 실행 결과를 올리면 보고서에 그림으로 들어갑니다.</p>';
 }
 function renderFigPanel(ro) {
   const el = $('#figPanel'); if (!el) return;
@@ -532,18 +535,72 @@ function renderFigPanel(ro) {
     try { S.figs = (await call('delFig', { slot: +b.dataset.delfig })).figs; renderFigPanel(ro); } catch (e) { toast(e.message, true); }
   });
 }
+async function pickFigSlot() {
+  const figs = S.figs || [null, null];
+  const slot = figs[0] ? (figs[1] ? -1 : 1) : 0;
+  if (slot >= 0) return slot;
+  return new Promise(res => {
+    const o = modal(`<p>보고서 그림이 이미 2개예요. 이 결과로 어느 그림을 바꿀까요?</p>
+      <div class="row" style="justify-content:center;margin-top:12px"><button data-v="-1">바꾸지 않음</button><button data-v="0">그림 1 바꾸기</button><button class="pri" data-v="1">그림 2 바꾸기</button></div>`);
+    $$('button', o).forEach(b => b.onclick = () => { o.remove(); res(+b.dataset.v); });
+  });
+}
+/* 올린 그림을 시트 칸 한도(45,000자) 안의 JPEG로 줄임 */
+function shrinkImage(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => {
+      URL.revokeObjectURL(url);
+      const cv = document.createElement('canvas'), g = cv.getContext('2d');
+      for (const w of [1000, 860, 720, 600, 480, 380]) {
+        const sc = Math.min(1, w / im.width); cv.width = Math.round(im.width * sc); cv.height = Math.round(im.height * sc);
+        g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height);
+        for (const q of [0.85, 0.72, 0.6, 0.5, 0.4]) { const d = cv.toDataURL('image/jpeg', q); if (d.length <= 44000) return res(d); }
+      }
+      rej(new Error('그림이 너무 커요. 필요한 부분만 잘라서 다시 올려 주세요.'));
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('그림 파일을 읽지 못했어요. PNG나 JPG로 올려 주세요.')); };
+    im.src = url;
+  });
+}
+async function uploadFig(file) {
+  if (!file || !/^image\//.test(file.type)) return toast('그림 파일(PNG, JPG)만 올릴 수 있어요.', true);
+  let img; try { img = await shrinkImage(file); } catch (e) { return toast(e.message, true); }
+  const caption = await new Promise(res => {
+    const o = modal(`<h3 style="margin-top:0">그림 설명 쓰기</h3><img src="${img}" style="max-width:100%;max-height:240px;display:block;margin:0 auto 10px;border:1px solid #dde">
+      <label class="f">보고서에 함께 실릴 설명 (무엇을 보여 주는 그림인지)</label>
+      <input id="capIn" maxlength="120" placeholder="예) 에포크별 정확도·손실 그래프 (에포크 20 → 테스트 정확도 91%)">
+      <div class="row" style="justify-content:center;margin-top:12px"><button data-v="0">취소</button><button class="pri" data-v="1">보고서 그림으로 저장</button></div>`);
+    const inp = $('#capIn', o); inp.focus();
+    $$('button', o).forEach(b => b.onclick = () => {
+      if (b.dataset.v === '1' && inp.value.trim().length < 5) return toast('그림 설명을 5자 이상 써 주세요.', true);
+      o.remove(); res(b.dataset.v === '1' ? inp.value.trim() : null);
+    });
+  });
+  if (caption == null) return;
+  const slot = await pickFigSlot(); if (slot < 0) return;
+  try {
+    S.figs = (await call('saveFig', { slot, fig: { img, caption, src: 'upload', meta: {}, runs: [] } })).figs;
+    renderFigPanel(false); toast(`그림 ${slot + 1}로 저장했어요. 보고서에 들어갑니다.`);
+  } catch (e) { toast(e.message, true); }
+}
+function bindUpload(root) {
+  const box = $('#upBox', root); if (!box) return;
+  const fi = $('#upFile', root);
+  $('#upBtn', root).onclick = () => fi.click();
+  fi.onchange = () => { const f = fi.files[0]; fi.value = ''; uploadFig(f); };
+  box.addEventListener('paste', e => {
+    const it = [...((e.clipboardData && e.clipboardData.items) || [])].find(x => x.type.startsWith('image/'));
+    if (!it) return toast('붙여 넣은 내용에 그림이 없어요. 먼저 화면을 캡처해 주세요.', true);
+    e.preventDefault(); uploadFig(it.getAsFile());
+  });
+  box.addEventListener('dragover', e => { e.preventDefault(); box.classList.add('on'); });
+  box.addEventListener('dragleave', () => box.classList.remove('on'));
+  box.addEventListener('drop', e => { e.preventDefault(); box.classList.remove('on'); uploadFig(e.dataTransfer.files[0]); });
+}
 async function saveLabFig(r, runs) {
   if (!r.fig) return toast('그림을 만들지 못했어요. 수치만 기록합니다.', true);
-  const figs = S.figs || [null, null];
-  let slot = figs[0] ? (figs[1] ? -1 : 1) : 0;
-  if (slot < 0) {
-    const pick = await new Promise(res => {
-      const o = modal(`<p>보고서 그림이 이미 2개예요. 이 결과로 어느 그림을 바꿀까요?</p>
-        <div class="row" style="justify-content:center;margin-top:12px"><button data-v="-1">바꾸지 않음</button><button data-v="0">그림 1 바꾸기</button><button class="pri" data-v="1">그림 2 바꾸기</button></div>`);
-      $$('button', o).forEach(b => b.onclick = () => { o.remove(); res(+b.dataset.v); });
-    });
-    if (pick < 0) return; slot = pick;
-  }
+  const slot = await pickFigSlot(); if (slot < 0) return;
   const meta = Object.assign({}, r); delete meta.fig;
   try {
     S.figs = (await call('saveFig', { slot, fig: { img: r.fig, meta, runs: runs || [] } })).figs;
@@ -1009,7 +1066,7 @@ async function openDetail(id) {
     <div class="row"><h2 style="margin:0">학번 ${esc(d.id)}</h2>
       <span class="pill">${esc((d.fields || {})[d.ws && d.ws.field] || '분야 미선택')}</span>
       <span class="muted">${esc(d.ws && d.ws.topic)}</span>
-      <button style="margin-left:auto" id="dRpt">📄 보고서</button><button id="dx">닫기 ✕</button></div>
+      <button style="margin-left:auto" id="dRpt">📄 보고서</button>${/^https:\/\/[^\s"'<>]+$/.test(((d.ws || {}).practice || {}).colab || '') ? `<a class="btnlink" href="${esc(d.ws.practice.colab)}" target="_blank" rel="noopener">📓 코랩 열기</a>` : ''}<button id="dx">닫기 ✕</button></div>
 
     <h3>점수 산출</h3>
     <table><thead><tr><th>평가 요소</th><th>가채점(자동)</th><th>교사 재검</th><th>이해도 평가</th><th>이해도 감점</th><th>최종</th></tr></thead><tbody>
