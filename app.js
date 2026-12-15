@@ -84,7 +84,7 @@ async function callWithPw(action, pw, extra = {}) {
 const SECRET = {};
 function secretBox(id, opt = {}) {
   SECRET[id] = { v: '', show: false, digits: !!opt.digits, max: opt.max || 40, enter: opt.enter || null };
-  const pad = opt.digits ? `<div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 'C', 0, '⌫'].map(k => `<button type="button" data-sk="${id}" data-k="${k}">${k === 'C' ? '전체 지움' : k}</button>`).join('')}</div>` : '';
+  const pad = ''; // 화면 숫자 패드 제거(키보드로만 입력)
   return `<div class="row" style="flex-wrap:nowrap;gap:6px"><div class="secret" id="${id}" tabindex="0" role="textbox" aria-label="${esc(opt.label || '비밀번호')}"><span class="sv"></span><span class="caret"></span><span class="ph">${esc(opt.ph || '여기를 누르고 입력')}</span></div>
     <button type="button" class="sm" data-eye="${id}">👁 보기</button></div>${pad}`;
 }
