@@ -216,7 +216,7 @@ async function renderStudentHome() {
       ${!st.wsOpen && !m.wsSubmitted ? '<p class="muted">지금은 작성 시간이 아닙니다(읽기 전용).</p>' : ''}
     </div>
     <div class="card stepcard"><span class="num">2</span><h2>2차시 · 이해도 평가 ${qState}</h2>
-      <p class="muted">핵심 기술 원리와 딥러닝 활용 탐구에 대한 서술형 4문항을 풉니다. 활동지는 볼 수 없고, 다른 창 이동·복사·붙여넣기는 이탈로 기록됩니다.</p>
+      <p class="muted">핵심 기술 원리·실생활 적용 사례·딥러닝 활용 탐구에 대한 서술형 5문항을 풉니다. 활동지는 볼 수 없고, 다른 창 이동·복사·붙여넣기는 이탈로 기록됩니다.</p>
       ${m.quizStatus === 'submitted' ? `<p>🎉 제출 완료! 수고했어요.</p>${m.quizResult ? '<ul>' + m.quizResult.filter(r => r.quiz && r.quiz !== '-').map(r => `<li>${esc(r.name)}: ${esc(r.quiz)} 정답</li>`).join('') + '</ul>' : ''}`
         : st.quizOpen ? `<button class="pri" id="goQuiz">이해도 평가 안내 보기</button>` : '<p class="muted">선생님이 평가를 열면 시작할 수 있습니다. <button class="sm" id="rf">새로고침</button></p>'}
     </div>
@@ -296,7 +296,7 @@ function worksheetHtml(ro) {
     <p class="muted" data-hint="tech">예시 기술: ${esc(h.tech)}</p>
     ${ro ? '' : `<div data-chips="s1">${searchChips('s1')}</div>`}
     ${[0, 1, 2].map(i => `<div class="box"><div class="t">핵심 기술 ${i + 1}</div>
-      <div class="grid2"><div>${F(`techs.${i}.name`, '기술 이름', o())}</div><div>${F(`techs.${i}.source`, '참고한 출처(사이트·책 등)', o())}</div></div>
+      ${F(`techs.${i}.name`, '기술 이름', o())}
       ${F(`techs.${i}.principle`, '작동 원리 (기능 나열이 아니라 "어떻게" 동작하는지 내 말로)', o({ ta: 1, ph: '입력 → 처리 과정 → 출력 순서로, 어떤 계산/구조가 핵심인지 설명' }))}</div>`).join('')}
     <div class="box"><div class="t">기술 간 비교·분석</div>
       <svg class="venn" viewBox="0 0 560 210" data-venn></svg>
@@ -317,7 +317,7 @@ function worksheetHtml(ro) {
         <div>${F(`timeline.${i}.meaning`, i ? '' : '의미(무엇이 달라졌나)', o())}</div></div>`).join('')}
     </div>
     ${[0, 1].map(i => `<div class="box"><div class="t">실생활 적용 사례 ${i + 1}</div>
-      <div class="grid2"><div>${F(`cases.${i}.name`, '사례 이름', o())}</div><div>${F(`cases.${i}.source`, '출처', o())}</div></div>
+      ${F(`cases.${i}.name`, '사례 이름', o())}
       ${F(`cases.${i}.desc`, '어떤 기술이 어떻게 활용되는지', o({ ta: 1 }))}</div>`).join('')}
     <div class="box"><div class="t">최신 동향과 향후 전망</div>
       <div class="grid2"><div>${F('trend', '최신 동향', o({ ta: 1 }))}</div><div>${F('future', '향후 전망', o({ ta: 1 }))}</div></div>
@@ -600,11 +600,11 @@ function quizIntro() {
   $('#app').innerHTML = `<div class="card">
     <h2>2차시 · 이해도 평가 안내</h2>
     <ul>
-      <li><b>서술형 4문항</b>입니다. ① 핵심 기술 3가지와 원리 ② 기술 간 공통점·차이점과 근거 ③ 딥러닝 실험 기록 ④ 결과의 의미와 한계</li>
+      <li><b>서술형 5문항</b>입니다. ① 핵심 기술 3가지와 원리 ② 기술 간 공통점·차이점과 근거 ③ 실생활 적용 사례에 쓰인 기술과 활용 방법 ④ 딥러닝 실험 기록 ⑤ 결과의 의미와 한계</li>
       <li>1차시에 내가 쓴 활동지 내용과 비교해 채점합니다. 활동지는 볼 수 없으니 <b>이해한 내용을 내 말로</b> 쓰세요.</li>
-      <li>'기술 발전 흐름·활용 사례'와 '보고서 작성·발표'는 문제가 없고, 활동지 점수가 그대로 반영됩니다.</li>
+      <li>'보고서 작성·발표'는 문제가 없고, 활동지 점수가 그대로 반영됩니다.</li>
       <li>제한 시간은 <b>${st.quizMinutes}분</b>이며, 시간이 끝나면 자동 제출됩니다.</li>
-      <li>틀린 문항 1개마다 해당 평가 요소(핵심 기술 원리 / 딥러닝 활용 탐구) 점수가 <b>한 급간씩</b> 내려갑니다.</li>
+      <li>틀린 문항 1개마다 해당 평가 요소(핵심 기술 원리 / 기술 발전 흐름·활용 사례 / 딥러닝 활용 탐구) 점수가 <b>한 급간씩</b> 내려갑니다.</li>
       <li>다른 탭·창으로 이동, 전체화면 해제, 복사·붙여넣기, 새로고침은 <b>이탈로 기록</b>됩니다.</li>
       <li>이탈이 <b>${st.leaveLimit}회</b> 기록되면 평가가 잠기고, 선생님이 확인 후 해제합니다. 실수로 이탈했다면 손을 들고 선생님께 말하세요.</li>
       <li>시작하면 활동지는 자동으로 제출되어 더 이상 수정할 수 없습니다.</li>
