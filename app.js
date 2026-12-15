@@ -933,6 +933,7 @@ async function renderTeacher() {
   $('#app').className = 'wide';
   $('#app').innerHTML = `<div class="card" id="setCard"></div>
     <div class="card" id="liveCard"></div>
+    <div class="card" id="missCard"></div>
     <div class="card"><div class="charts"><div class="chart" id="chHist"></div><div class="chart" id="chEl"></div></div></div>
     <div class="card"><div class="row" style="margin-bottom:8px">
       <h2 style="margin:0">학생별 점수 현황</h2>
@@ -951,7 +952,7 @@ async function renderTeacher() {
 }
 async function loadTeacher() {
   try { T.data = await call('tList'); } catch (e) { toast(e.message, true); if (/로그인/.test(e.message)) logout(); return; }
-  drawSettings(); drawLive(); drawCharts(); drawTable();
+  drawSettings(); drawLive(); drawMissing(); drawCharts(); drawTable();
 }
 function drawSettings() {
   const st = T.data.settings, list = T.data.students;
@@ -990,6 +991,61 @@ function drawLive() {
         <div class="muted">답 ${s.answered}/${s.totalQ} · 남은 ${left}분 · 이탈 ${s.score.leaves}</div><div class="pbar"><i style="width:${pct}%"></i></div></div>`;
     }).join('')}</div>` : '<p class="muted">지금 응시 중인 학생이 없습니다.</p>'}`;
   $$('#liveCard .st').forEach(x => x.onclick = () => openDetail(x.dataset.id));
+}
+/* 빠진 학생 모아 보기: 반(학번 앞 2자리)에 참여한 학생이 1명이라도 있을 때만 그 반을 확인한다.
+ * 반 전체가 아직 참여하지 않은 경우(수업 전)는 표시하지 않는다. */
+function parseRoster(txt) {
+  const ids = new Set();
+  String(txt || '').split(/[,\n]+/).map(t => t.trim()).filter(Boolean).forEach(t => {
+    const m = t.match(/^(\d{4})\s*[-~]\s*(\d{4})$/);
+    if (m) { const a = +m[1], b = +m[2]; if (b >= a && b - a <= 60) for (let i = a; i <= b; i++) ids.add(String(i).padStart(4, '0')); }
+    else if (/^\d{4}$/.test(t)) ids.add(t);
+  });
+  return ids;
+}
+function missingByClass() {
+  const list = T.data.students, roster = parseRoster(T.data.settings.roster);
+  const byCls = {};
+  list.forEach(s => { (byCls[s.id.slice(0, 2)] = byCls[s.id.slice(0, 2)] || []).push(s); });
+  return Object.keys(byCls).sort().map(cls => {
+    const st = byCls[cls], have = new Set(st.map(s => s.id));
+    let expected = [...roster].filter(id => id.slice(0, 2) === cls), guessed = false;
+    if (!expected.length) {   // 명단이 없으면 이 반에서 가장 큰 번호까지 빈 번호를 확인
+      guessed = true; const mx = Math.max(...st.map(s => +s.id.slice(2)));
+      for (let n = 1; n <= mx; n++) expected.push(cls + String(n).padStart(2, '0'));
+    }
+    const absent = expected.filter(id => !have.has(id)).sort();
+    const anyWs = st.some(s => s.wsSubmitted), anyQuiz = st.some(s => s.quizStatus === 'submitted');
+    const noWs = anyWs ? st.filter(s => !s.wsSubmitted).map(s => s.id) : [];
+    const noQuiz = anyQuiz ? st.filter(s => s.quizStatus === 'none').map(s => s.id) : [];
+    const quizIng = anyQuiz ? st.filter(s => s.quizStatus === 'inprogress').map(s => s.id) : [];
+    return { cls, total: expected.length, joined: st.length, guessed, absent, noWs, noQuiz, quizIng };
+  });
+}
+function drawMissing() {
+  const rows = missingByClass(), st = T.data.settings;
+  const chips = (ids, click) => ids.length ? ids.map(id => `<span class="mchip${click ? ' go' : ''}" ${click ? `data-id="${esc(id)}"` : ''}>${esc(id)}</span>`).join('') : '<span class="muted">없음</span>';
+  const n = rows.reduce((a, r) => a + r.absent.length + r.noWs.length + r.noQuiz.length, 0);
+  $('#missCard').innerHTML = `<div class="row"><h2 style="margin:0">🙋 빠진 학생 모아 보기 <span class="muted">(${n}명)</span></h2>
+      <button class="sm" id="missCopy" style="margin-left:auto">목록 복사</button></div>
+    <p class="muted" style="margin:6px 0">한 명이라도 참여한 반만 확인합니다. <b>미접속</b>=한 번도 들어오지 않음(결석 등), <b>활동지 미제출</b>=같은 반에 제출한 학생이 있는데 아직 안 냄, <b>이해도 미응시</b>=같은 반에 응시를 마친 학생이 있는데 아직 시작 안 함.</p>
+    <div class="row" style="margin-bottom:8px"><label class="f" style="margin:0">반별 학번 범위</label>
+      <input type="text" id="rosterIn" value="${esc(st.roster || '')}" placeholder="예) 1801-1828, 1901-1927  (반마다 첫 번호-끝 번호)" style="flex:1;min-width:260px">
+      <button class="sm" id="rosterSave">저장</button></div>
+    ${rows.length ? `<table class="score miss"><thead><tr><th>반</th><th>참여</th><th>미접속</th><th>활동지 미제출</th><th>이해도 미응시</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td><b>${esc(r.cls)}xx</b></td><td>${r.joined}/${r.total}${r.guessed ? '<div class="muted" style="font-size:11px">범위 미입력: 가장 큰 번호까지</div>' : ''}</td>
+        <td>${chips(r.absent, false)}</td><td>${chips(r.noWs, true)}</td>
+        <td>${chips(r.noQuiz, true)}${r.quizIng.length ? `<div class="muted" style="font-size:12px;margin-top:4px">응시 중: ${r.quizIng.map(esc).join(', ')}</div>` : ''}</td></tr>`).join('')}
+      </tbody></table>` : '<p class="muted">아직 참여한 학생이 없습니다.</p>'}`;
+  $$('#missCard .mchip.go').forEach(x => x.onclick = () => openDetail(x.dataset.id));
+  $('#rosterSave').onclick = async () => {
+    const v = $('#rosterIn').value.trim();
+    try { const r = await call('tSettings', { settings: { roster: v } }); T.data.settings = r.settings || T.data.settings; T.data.settings.roster = (r.settings && r.settings.roster !== undefined) ? r.settings.roster : v; toast('반별 학번 범위를 저장했어요.'); drawMissing(); } catch (e) { toast(e.message, true); }
+  };
+  $('#missCopy').onclick = () => {
+    const txt = rows.map(r => `[${r.cls}xx] 미접속: ${r.absent.join(', ') || '없음'} / 활동지 미제출: ${r.noWs.join(', ') || '없음'} / 이해도 미응시: ${r.noQuiz.join(', ') || '없음'}`).join('\n');
+    (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => toast('목록을 복사했어요.'), () => modal(`<textarea style="width:100%;height:200px">${esc(txt)}</textarea><div class="row" style="justify-content:center;margin-top:10px"><button onclick="this.closest('.overlay').remove()">닫기</button></div>`));
+  };
 }
 /* 차트: 막대만 사용, 한 축, 마우스 올리면 값 표시 */
 function chartTip(root) {

@@ -238,3 +238,8 @@ a.btnlink{display:inline-block;padding:7px 12px;border:1px solid #d3d9e6;border-
 /* 비교·분석: 다이어그램용 짧은 칸 / 자세한 칸 */
 .vennin .t2{font-weight:700;font-size:13.5px;margin-top:4px}
 .vennin .t2 .muted{font-weight:400}
+/* 빠진 학생 모아 보기 */
+.miss td{vertical-align:top}
+.mchip{display:inline-block;padding:2px 8px;margin:2px 3px 2px 0;border-radius:999px;background:#f1f3f7;font-size:13px;font-variant-numeric:tabular-nums}
+.mchip.go{background:var(--warn-soft);cursor:pointer}
+.mchip.go:hover{outline:1px solid var(--warn)}
