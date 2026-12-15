@@ -269,7 +269,7 @@ function checks(w) {
     { sec: 2, ic: '🕰️', t: `발전 흐름 3개 이상 (${ev})`, ok: ev >= 3 },
     { sec: 2, ic: '🏙️', t: '실생활 사례 2가지', ok: w.cases.filter(c => L(c.name) && L(c.desc) >= 20).length >= 2 },
     { sec: 2, ic: '🔭', t: '동향·전망과 근거 2가지', ok: L(w.trend) >= 20 && L(w.future) >= 20 && [w.tg1, w.tg2].filter(g => L(g) >= 15).length >= 2 },
-    { sec: 3, ic: '🧪', t: '직접 실습 + 결과 수치', ok: w.practice.status === 'done' && [w.practice.acc, w.practice.loss, w.practice.otherVal].some(v => /\d/.test(v)) },
+    { sec: 3, ic: '🧪', t: '직접 실습 + 결과 수치', ok: !!w.practice.codeMode && L(w.practice.process) >= 30 && [w.practice.acc, w.practice.loss, w.practice.otherVal].some(v => /\d/.test(v)) },
     { sec: 3, ic: '💡', t: '결과의 의미와 한계점', ok: [w.mean1, w.mean2].some(g => L(g) >= 15) && [w.lim1, w.lim2].some(g => L(g) >= 15) }
   ];
 }
@@ -355,8 +355,8 @@ function worksheetHtml(ro) {
     </div>
     ${F('practice.process', '실습 과정 (모델·학습 설정·내가 바꿔 본 것)', o({ ta: 1, h: 100 }))}
     <div class="grid2">
-      <div>${F('practice.codeMode', '실습 방식', o({ sel: [['self', '직접 코드 작성·수정 또는 도구 직접 설정'], ['example', '제공된 예시 코드를 대부분 그대로 사용']] }))}</div>
-      <div>${F('practice.status', '실습 결과 상태', o({ sel: [['done', '직접 실습해 결과를 얻음'], ['error', '실행 오류로 결과를 얻지 못함'], ['cited', '직접 실습 없이 다른 사람 결과 인용']] }))}</div>
+      <div>${F('practice.codeMode', '실습 방식', o({ sel: [['lab', '브라우저 딥러닝 실험실'], ['colab', '코랩(Colab)에서 직접 작성']] }))}</div>
+      <div></div>
     </div>
     <div class="box"><div class="t">결과 수치</div>
       <div class="grid3" style="grid-template-columns:1fr 1fr 1fr 1fr">
@@ -631,8 +631,8 @@ async function recordLab(r, runs) {
   if (!L(p.data)) p.data = `'${r.dataset}' 모양 점 데이터 200개 (훈련 140개, 테스트 60개), 잡음 ${r.noise}`;
   p.process = (p.process ? p.process.trim() + '\n' : '') + `[실험] ${r.dataset} 데이터 / 은닉층 ${r.layers}개 × 뉴런 ${r.neurons}개, 활성화 ${r.act}, 학습률 ${r.lr}, ${r.epoch}에포크 → 테스트 정확도 ${r.testAcc}%, 손실 ${r.testLoss}`;
   p.acc = String(r.testAcc); p.loss = String(r.testLoss); p.otherName = '훈련 정확도(%)'; p.otherVal = String(r.trainAcc);
-  if (!p.status) p.status = 'done'; if (!p.codeMode) p.codeMode = 'self';
-  ['tool', 'data', 'process', 'acc', 'loss', 'otherName', 'otherVal', 'status', 'codeMode'].forEach(k => { const el = $(`[data-p="practice.${k}"]`); if (el) { el.value = p[k]; updCount(el); } });
+  if (!p.codeMode) p.codeMode = 'lab';
+  ['tool', 'data', 'process', 'acc', 'loss', 'otherName', 'otherVal', 'codeMode'].forEach(k => { const el = $(`[data-p="practice.${k}"]`); if (el) { el.value = p[k]; updCount(el); } });
   markDirty(); toast('실습 칸에 기록했어요. 결과의 의미와 한계를 써 보세요!');
   $('[data-p="mean1"]').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
