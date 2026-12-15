@@ -253,7 +253,7 @@ function F(path, label, opt = {}) {
   const lab = label ? `<label class="f">${esc(label)}</label>` : '';
   if (opt.ta) return `${lab}<textarea data-p="${path}" ${ro} ${ph} style="${opt.h ? 'min-height:' + opt.h + 'px' : ''}">${esc(v)}</textarea>${opt.ro ? '' : `<div class="cnt" data-c="${path}"></div>`}`;
   if (opt.sel) return `${lab}<select data-p="${path}" ${ro}><option value="">선택</option>${opt.sel.map(([k, t]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-  return `${lab}<input type="text" data-p="${path}" value="${esc(v)}" ${ro} ${ph}>`;
+  return `${lab}<input type="text" data-p="${path}" value="${esc(v)}" ${ro} ${ph}${opt.max ? ` maxlength="${opt.max}"` : ''}>`;
 }
 
 const L = v => String(v || '').replace(/\s/g, '').length;
@@ -298,7 +298,16 @@ function worksheetHtml(ro) {
       ${F(`techs.${i}.principle`, '작동 원리 (기능 나열이 아니라 "어떻게" 동작하는지 내 말로)', o({ ta: 1, ph: '입력 → 처리 과정 → 출력 순서로, 어떤 계산/구조가 핵심인지 설명' }))}</div>`).join('')}
     <div class="box"><div class="t">기술 간 비교·분석</div>
       <svg class="venn" viewBox="0 0 560 210" data-venn></svg>
-      <div class="grid2"><div>${F('compare.common', '공통점 (가운데)', o({ ta: 1 }))}</div><div>${F('compare.diff', '차이점', o({ ta: 1 }))}</div></div>
+      <div class="vennin">
+        <div class="t2">① 다이어그램에 들어갈 짧은 말 <span class="muted">(단어·짧은 구절, 15자 이내)</span></div>
+        <div class="grid3">
+          <div>${F('compare.diffKw1', '기술 1만의 특징 (왼쪽)', o({ max: 15, ph: '예) 작은 필터로 국소 특징' }))}</div>
+          <div>${F('compare.commonKw', '공통점 (가운데)', o({ max: 15, ph: '예) 이미지로 특징 학습' }))}</div>
+          <div>${F('compare.diffKw2', '기술 2만의 특징 (오른쪽)', o({ max: 15, ph: '예) 패치 간 전체 관계' }))}</div>
+        </div>
+        <div class="t2" style="margin-top:10px">② 자세한 설명</div>
+        <div class="grid2"><div>${F('compare.common', '공통점 (자세히)', o({ ta: 1, ph: '비교한 기술들이 공통으로 가진 특징을 문장으로' }))}</div><div>${F('compare.diff', '차이점 (자세히)', o({ ta: 1, ph: '기술마다 무엇이 어떻게 다른지 문장으로' }))}</div></div>
+      </div>
       <div class="grid2"><div>${F('compare.g1', '비교 근거 ①', o({ ta: 1, ph: '왜 그렇게 말할 수 있는지 (구조·데이터·성능 등)' }))}</div><div>${F('compare.g2', '비교 근거 ②', o({ ta: 1 }))}</div></div>
     </div>
   </div>
@@ -423,20 +432,34 @@ function wrapText(t, n, lines) {
   if (t && out.length) out[out.length - 1] = out[out.length - 1].slice(0, n - 1) + '…';
   return out;
 }
+/* 띄어쓰기 단위로 줄바꿈 (한 단어가 n자보다 길면 그 단어만 잘라 냄) */
+function wrapWords(t, n, lines) {
+  const words = String(t || '').trim().split(/\s+/).filter(Boolean), out = [];
+  let cur = '';
+  for (let w of words) {
+    while (w.length > n) { if (cur) { out.push(cur); cur = ''; } out.push(w.slice(0, n)); w = w.slice(n); }
+    if (!cur) cur = w; else if ((cur + ' ' + w).length <= n) cur += ' ' + w; else { out.push(cur); cur = w; }
+  }
+  if (cur) out.push(cur);
+  if (out.length > lines) { const keep = out.slice(0, lines); keep[lines - 1] = keep[lines - 1].slice(0, n - 1) + '…'; return keep; }
+  return out;
+}
 function drawVenn(root) {
   const svg = $('[data-venn]', root); if (!svg) return;
   const a = S.ws.techs[0].name || '기술 1', b = S.ws.techs[1].name || '기술 2';
-  const com = wrapText(S.ws.compare.common, 6, 4), c3 = S.ws.techs[2].name;
+  const cp = S.ws.compare, c3 = S.ws.techs[2].name;
+  const com = wrapWords(cp.commonKw || cp.common, 7, 3), dA = wrapWords(cp.diffKw1, 8, 3), dB = wrapWords(cp.diffKw2, 8, 3);
+  const tx2 = (lines, x, y) => lines.map((l, i) => `<text x="${x}" y="${y + i * 16}" text-anchor="middle" font-size="12" fill="#1d2433">${esc(l)}</text>`).join('');
   const tx = (lines, x, y) => lines.map((l, i) => `<text x="${x}" y="${y + i * 17}" text-anchor="middle" font-size="13" fill="#1d2433">${esc(l)}</text>`).join('');
   svg.innerHTML = `
     <circle cx="225" cy="105" r="100" fill="rgba(37,125,224,.13)" stroke="#257de0" stroke-width="2"/>
     <circle cx="335" cy="105" r="100" fill="rgba(244,114,48,.13)" stroke="#f47230" stroke-width="2"/>
-    <text x="160" y="100" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2433">${esc(String(a).slice(0, 8))}</text>
-    <text x="400" y="100" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2433">${esc(String(b).slice(0, 8))}</text>
-    <text x="160" y="120" text-anchor="middle" font-size="11" fill="#5b6474">고유한 특징</text>
-    <text x="400" y="120" text-anchor="middle" font-size="11" fill="#5b6474">고유한 특징</text>
+    <text x="170" y="68" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2433">${esc(String(a).slice(0, 8))}</text>
+    <text x="390" y="68" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2433">${esc(String(b).slice(0, 8))}</text>
+    ${dA.length ? tx2(dA, 170, 96) : '<text x="170" y="100" text-anchor="middle" font-size="11" fill="#5b6474">고유한 특징</text>'}
+    ${dB.length ? tx2(dB, 390, 96) : '<text x="390" y="100" text-anchor="middle" font-size="11" fill="#5b6474">고유한 특징</text>'}
     <text x="280" y="56" text-anchor="middle" font-size="12" font-weight="700" fill="#5b6474">공통점</text>
-    ${com.length ? tx(com, 280, 78) : '<text x="280" y="100" text-anchor="middle" font-size="12" fill="#5b6474">(아래 입력)</text>'}
+    ${com.length ? tx(com, 280, 90) : '<text x="280" y="100" text-anchor="middle" font-size="12" fill="#5b6474">(아래 입력)</text>'}
     ${c3 ? `<text x="280" y="204" text-anchor="middle" font-size="11" fill="#5b6474">기술 3 「${esc(String(c3).slice(0, 12))}」도 비교 근거에 활용해 보세요</text>` : ''}`;
 }
 
@@ -1057,7 +1080,8 @@ async function openDetail(id) {
     <div class="row"><h2 style="margin:0">학번 ${esc(d.id)}</h2>
       <span class="pill">${esc((d.fields || {})[d.ws && d.ws.field] || '분야 미선택')}</span>
       <span class="muted">${esc(d.ws && d.ws.topic)}</span>
-      <button style="margin-left:auto" id="dRpt">📄 보고서</button>${/^https:\/\/[^\s"'<>]+$/.test(((d.ws || {}).practice || {}).colab || '') ? `<a class="btnlink" href="${esc(d.ws.practice.colab)}" target="_blank" rel="noopener">📓 코랩 열기</a>` : ''}<button id="dx">닫기 ✕</button></div>
+      ${d.wsSubmitted && (!(d.quiz || {}).status || d.quiz.status === 'none') ? '<button style="margin-left:auto" data-act="tReopenWs">🔓 활동지 제출 해제</button>' : ''}
+      <button style="${d.wsSubmitted && (!(d.quiz || {}).status || d.quiz.status === 'none') ? '' : 'margin-left:auto'}" id="dRpt">📄 보고서</button>${/^https:\/\/[^\s"'<>]+$/.test(((d.ws || {}).practice || {}).colab || '') ? `<a class="btnlink" href="${esc(d.ws.practice.colab)}" target="_blank" rel="noopener">📓 코랩 열기</a>` : ''}<button id="dx">닫기 ✕</button></div>
 
     <h3>점수 산출</h3>
     <table><thead><tr><th>평가 요소</th><th>가채점(자동)</th><th>교사 재검</th><th>이해도 평가</th><th>이해도 감점</th><th>최종</th></tr></thead><tbody>
@@ -1112,7 +1136,7 @@ async function openDetail(id) {
     const levels = $$('[data-rv]', o).map(s => s.value === '' ? null : Number(s.value));
     try { await call('tReview', { id, levels, memo: $('#memo', o).value }); toast('저장했습니다.'); openDetail(id); } catch (e) { toast(e.message, true); }
   };
-  const ACT_MSG = { tResetQuiz: '이해도 평가를 초기화하면 이 학생은 새 문항으로 다시 응시합니다(기존 기록은 이력으로 보관). 진행할까요?', tForceSubmit: '현재까지의 답으로 제출 처리할까요?', tResetPin: '학생 비밀번호를 초기화할까요? 학생이 다음 로그인 때 입력하는 번호가 새 비밀번호가 됩니다.', tReopenWs: '활동지 제출을 취소하고 다시 수정할 수 있게 할까요?' };
+  const ACT_MSG = { tReopenWs: '이 학생의 활동지 제출을 해제할까요?\n학생이 다시 수정하고 다시 제출할 수 있어요. (교사 화면에서 "1차시 활동지 작성 열기"가 켜져 있어야 학생이 수정할 수 있어요.)', tResetQuiz: '이해도 평가를 초기화하면 이 학생은 새 문항으로 다시 응시합니다(기존 기록은 이력으로 보관). 진행할까요?', tForceSubmit: '현재까지의 답으로 제출 처리할까요?', tResetPin: '학생 비밀번호를 초기화할까요? 학생이 다음 로그인 때 입력하는 번호가 새 비밀번호가 됩니다.' };
   $$('[data-act]', o).forEach(b => b.onclick = async () => {
     const a = b.dataset.act;
     if (ACT_MSG[a] && !await confirmBox(ACT_MSG[a])) return;
