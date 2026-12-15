@@ -217,12 +217,14 @@ async function renderStudentHome() {
     </div>
     <div class="card stepcard"><span class="num">2</span><h2>2차시 · 이해도 평가 ${qState}</h2>
       <p class="muted">핵심 기술 원리·실생활 적용 사례·딥러닝 활용 탐구에 대한 서술형 5문항을 풉니다. 활동지는 볼 수 없고, 다른 창 이동·복사·붙여넣기는 이탈로 기록됩니다.</p>
-      ${m.quizStatus === 'submitted' ? `<p>🎉 제출 완료! 수고했어요.</p>${m.quizResult ? '<ul>' + m.quizResult.filter(r => r.quiz && r.quiz !== '-').map(r => `<li>${esc(r.name)}: ${esc(r.quiz)} 정답</li>`).join('') + '</ul>' : ''}`
+      ${m.quizStatus === 'submitted' ? `<p>🎉 제출 완료! 수고했어요. <button class="sm" id="rf">새로고침</button></p>${m.quizResult ? '<ul>' + m.quizResult.filter(r => r.quiz && r.quiz !== '-').map(r => `<li>${esc(r.name)}: ${esc(r.quiz)} 정답</li>`).join('') + '</ul>' : ''}`
+        : m.quizStatus === 'inprogress' ? `<button class="pri" id="goResume">⏱ 이어서 풀기</button>`
         : st.quizOpen ? `<button class="pri" id="goQuiz">이해도 평가 안내 보기</button>` : '<p class="muted">선생님이 평가를 열면 시작할 수 있습니다. <button class="sm" id="rf">새로고침</button></p>'}
     </div>
   </div>`;
   $('#goWs').onclick = renderWorksheet;
   if ($('#goQuiz')) $('#goQuiz').onclick = quizIntro;
+  if ($('#goResume')) $('#goResume').onclick = () => startQuiz(true);
   if ($('#rf')) $('#rf').onclick = renderStudentHome;
 }
 
@@ -1160,7 +1162,8 @@ async function openDetail(id) {
     <p class="muted">시작 ${fmtTime(q.startedAt)} · 마감 ${fmtTime(q.deadline)} · 제출 ${fmtTime(q.submittedAt)}${q.unlocks ? ` · 잠금 해제 ${q.unlocks}회` : ''}</p>
     <div class="row">
       ${q.locked ? '<button class="pri" data-act="tUnlock">잠금 해제</button>' : ''}
-      ${q.status === 'inprogress' ? '<button data-act="tAddTime">시간 +5분</button><button data-act="tForceSubmit">강제 제출</button>' : ''}
+      ${q.status === 'inprogress' ? '<button data-act="tAddTime" data-min="5">시간 +5분</button><button data-act="tAddTime" data-min="10">시간 +10분</button><button data-act="tForceSubmit">강제 제출</button>' : ''}
+      ${q.status === 'submitted' ? '<button data-act="tAddTime" data-min="5" data-reopen="1">⏱ 추가 시간 5분 주기</button><button data-act="tAddTime" data-min="10" data-reopen="1">⏱ 추가 시간 10분 주기</button>' : ''}
       ${q.status && q.status !== 'none' ? '<button class="danger" data-act="tResetQuiz">응시 초기화(재응시)</button>' : ''}
       ${(!q.status || q.status === 'none') && d.wsSubmitted ? '<button data-act="tReopenWs">활동지 제출 취소(다시 수정 허용)</button>' : ''}
       <button data-act="tResetPin">학생 비밀번호 초기화</button>
@@ -1195,8 +1198,10 @@ async function openDetail(id) {
   const ACT_MSG = { tReopenWs: '이 학생의 활동지 제출을 해제할까요?\n학생이 다시 수정하고 다시 제출할 수 있어요. (교사 화면에서 "1차시 활동지 작성 열기"가 켜져 있어야 학생이 수정할 수 있어요.)', tResetQuiz: '이해도 평가를 초기화하면 이 학생은 새 문항으로 다시 응시합니다(기존 기록은 이력으로 보관). 진행할까요?', tForceSubmit: '현재까지의 답으로 제출 처리할까요?', tResetPin: '학생 비밀번호를 초기화할까요? 학생이 다음 로그인 때 입력하는 번호가 새 비밀번호가 됩니다.' };
   $$('[data-act]', o).forEach(b => b.onclick = async () => {
     const a = b.dataset.act;
+    const min = Number(b.dataset.min) || 5;
+    if (b.dataset.reopen && !await confirmBox(`이미 제출한 학생에게 ${min}분을 더 줄까요?\n답안은 그대로 남고 '응시 중'으로 바뀌어요. 학생이 다시 접속해 이어서 풀고 다시 제출하면 새로 채점돼요. (2차시 평가가 닫혀 있어도 이 학생은 이어서 풀 수 있어요.)`)) return;
     if (ACT_MSG[a] && !await confirmBox(ACT_MSG[a])) return;
-    try { await call(a, { id, minutes: 5 }); toast('처리했습니다.'); openDetail(id); } catch (e) { toast(e.message, true); }
+    try { await call(a, { id, minutes: min }); toast('처리했습니다.'); openDetail(id); } catch (e) { toast(e.message, true); }
   });
   $$('[data-ex]', o).forEach(cb => cb.onchange = async () => {
     try { await call('tExcuse', { id, index: +cb.dataset.ex, excused: cb.checked, note: cb.checked ? '교사 인정' : '' }); openDetail(id); } catch (e) { toast(e.message, true); }
