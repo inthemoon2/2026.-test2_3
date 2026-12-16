@@ -16,7 +16,7 @@ async function call(action, payload = {}) {
     if (!r.ok) throw new Error(r.error); return r.data;
   }
   if (!API_URL) throw new Error('config.js에 API_URL(Apps Script 웹앱 주소)이 설정되지 않았습니다.');
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 30000);
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), /^(tAiGrade|tAiKeyTest|tResetLeaves)$/.test(action) ? 180000 : 30000);
   let res;
   try {
     // text/plain: 사전 요청(preflight) 없이 Apps Script로 보내기 위함
@@ -945,7 +945,9 @@ async function renderTeacher() {
   $('#app').className = 'wide';
   $('#app').innerHTML = `<div class="card" id="setCard"></div>
     <div class="card" id="liveCard"></div>
+    <div class="card" id="leaveCard"></div>
     <div class="card" id="missCard"></div>
+    <div class="card" id="aiCard"></div>
     <div class="card"><div class="charts"><div class="chart" id="chHist"></div><div class="chart" id="chEl"></div></div></div>
     <div class="card"><div class="row" style="margin-bottom:8px">
       <h2 style="margin:0">학생별 점수 현황</h2>
@@ -961,10 +963,11 @@ async function renderTeacher() {
   if ($('#sheetOut')) $('#sheetOut').onclick = async () => { try { await call('tScoreSheet'); toast('구글 시트 「점수표」 탭에 저장했습니다.'); } catch (e) { toast(e.message, true); } };
   S.timers.push(setInterval(() => { if (T.auto && !$('#detailOv')) loadTeacher(); }, 15000));
   await loadTeacher();
+  initAi();
 }
 async function loadTeacher() {
   try { T.data = await call('tList'); } catch (e) { toast(e.message, true); if (/로그인/.test(e.message)) logout(); return; }
-  drawSettings(); drawLive(); drawMissing(); drawCharts(); drawTable();
+  drawSettings(); drawLive(); drawLeaves(); drawMissing(); drawAi(); drawCharts(); drawTable();
 }
 function drawSettings() {
   const st = T.data.settings, list = T.data.students;
@@ -992,6 +995,118 @@ function drawSettings() {
     const v = el.type === 'checkbox' ? el.checked : Number(el.value);
     try { await call('tSettings', { settings: { [el.dataset.s]: v } }); toast('설정 저장됨'); loadTeacher(); } catch (e) { toast(e.message, true); }
   });
+}
+/* ── 이탈 학생 모아 보기 + 선택한 학생 횟수 초기화 ── */
+function drawLeaves() {
+  const sel = T.leaveSel = T.leaveSel || new Set();
+  const list = T.data.students.filter(s => s.score.leaves > 0 || s.locked);
+  const ids = new Set(list.map(s => s.id)); [...sel].forEach(id => { if (!ids.has(id)) sel.delete(id); });
+  const el = $('#leaveCard');
+  el.innerHTML = `<h2>🚪 이탈한 학생 <span class="muted">(${list.length}명)</span></h2>
+    ${list.length ? `<p class="muted">학생을 체크하고 초기화하면 이탈 횟수가 0이 되고, 잠긴 학생은 잠금도 풀려요. 이탈 기록은 지워지지 않고 '인정'으로 남아요.</p>
+    <div class="row" style="margin-bottom:10px"><label class="switch"><input type="checkbox" id="lvAll"> 모두 선택</label>
+      <button class="pri" id="lvReset"></button></div>
+    <div class="lvlist">${list.map(s => `<label class="lv ${s.locked ? 'lock' : ''}"><input type="checkbox" data-lv="${esc(s.id)}" ${sel.has(s.id) ? 'checked' : ''}>
+      <b>${esc(s.id)}</b> <span>이탈 ${s.score.leaves}회</span>${s.locked ? ' <span class="pill bad">🔒 잠김</span>' : ''}</label>`).join('')}</div>`
+    : '<p class="muted">이탈한 학생이 없습니다.</p>'}`;
+  if (!list.length) return;
+  const sync = () => {
+    const b = $('#lvReset'); b.disabled = !sel.size || T.lvBusy; b.textContent = T.lvBusy ? '초기화하는 중…' : `선택한 ${sel.size}명 이탈 횟수 초기화`;
+    $('#lvAll').checked = sel.size === list.length;
+  };
+  $$('[data-lv]', el).forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.lv) : sel.delete(c.dataset.lv); sync(); });
+  $('#lvAll').onchange = e => { list.forEach(s => e.target.checked ? sel.add(s.id) : sel.delete(s.id)); $$('[data-lv]', el).forEach(c => c.checked = e.target.checked); sync(); };
+  $('#lvReset').onclick = async () => {
+    const pick = [...sel];
+    if (!await confirmBox(`${pick.length}명의 이탈 횟수를 0으로 초기화할까요?\n${pick.join(', ')}\n잠긴 학생은 잠금도 함께 풀려요.`)) return;
+    T.lvBusy = true; sync();
+    try {
+      let n = 0;
+      for (let i = 0; i < pick.length; i += 10) n += (await call('tResetLeaves', { ids: pick.slice(i, i + 10) })).count;
+      sel.clear(); toast(`${n}명의 이탈 횟수를 초기화했습니다.`);
+    } catch (e) { toast(/알 수 없는 요청/.test(e.message) ? 'Apps Script를 새 버전으로 배포한 뒤 사용할 수 있어요.' : e.message, true); }
+    T.lvBusy = false; await loadTeacher();
+  };
+  sync();
+}
+/* ── AI 채점 ── */
+async function initAi() {
+  $('#aiCard').innerHTML = `<h2>🤖 이해도 평가 AI 채점</h2><div id="aiBody" class="muted">API 키 목록을 불러오는 중…</div>`;
+  let r;
+  try { r = await call('tAiKeys'); }
+  catch (e) { if ($('#aiBody')) $('#aiBody').textContent = /알 수 없는 요청/.test(e.message) ? 'Apps Script를 새 버전으로 배포하면 사용할 수 있어요.' : e.message; return; }
+  if (!$('#aiBody')) return;
+  $('#aiBody').className = '';
+  $('#aiBody').innerHTML = `<p class="muted">학생이 1차시에 쓴 활동지를 기준으로 AI가 서술형 답안의 <b>뜻</b>을 판단해요. 학번은 보내지 않고 답안과 활동지 내용만 보내요.</p>
+    <div class="row"><button class="pri" id="aiNew"></button><button id="aiRe"></button><button class="danger hidden" id="aiStop">중단</button>
+      <label class="switch"><input type="checkbox" id="aiUse"> AI 채점 결과를 점수에 사용 <span class="muted">(끄면 핵심어 채점)</span></label></div>
+    <div class="aiprog hidden" id="aiProg"><div class="pbar"><i></i></div><div class="muted" id="aiMsg"></div></div>
+    <div id="aiFail"></div>
+    <details id="aiKeyBox"><summary>🔑 API 키 관리 <span id="aiKeyN"></span></summary>
+      <p class="muted">키를 여러 개 등록하면 번갈아 쓰고, 한 키가 한도를 넘거나 오류가 나면 다음 키로 자동으로 넘어가요. 키는 선생님의 Apps Script 안에만 저장돼요.</p>
+      <div id="aiKeys"></div>
+      <label class="f">API 키 추가 (한 줄에 하나씩, 여러 개 가능)</label><textarea id="aiKeyIn" rows="3" spellcheck="false" autocomplete="off" placeholder="여기에 키를 붙여 넣으세요"></textarea>
+      <div class="row" style="margin-top:8px"><label class="switch">종류 <select id="aiPv" style="width:auto"><option value="">자동 구분</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="claude">Claude</option></select></label>
+        <label class="switch">모델 <input type="text" id="aiMd" placeholder="비우면 기본 모델" style="width:190px"></label><button class="pri" id="aiAdd">키 추가</button></div>
+    </details>`;
+  T.ai = { keys: r.keys, busy: false, stop: false };
+  if (!r.keys.length) $('#aiKeyBox').open = true;
+  $('#aiUse').onchange = async e => { try { await call('tSettings', { settings: { aiGrade: e.target.checked } }); toast('설정 저장됨'); loadTeacher(); } catch (x) { toast(x.message, true); } };
+  $('#aiAdd').onclick = async () => {
+    const b = $('#aiAdd'); b.disabled = true;
+    try { const x = await call('tAiKeyAdd', { keys: $('#aiKeyIn').value, provider: $('#aiPv').value, model: $('#aiMd').value.trim() }); T.ai.keys = x.keys; $('#aiKeyIn').value = ''; $('#aiMd').value = ''; toast(`키 ${x.added}개를 추가했습니다. [연결 확인]을 눌러 보세요.`); drawAiKeys(); drawAi(); }
+    catch (x) { toast(x.message, true); }
+    b.disabled = false;
+  };
+  $('#aiNew').onclick = () => runAi(false); $('#aiRe').onclick = () => runAi(true);
+  $('#aiStop').onclick = () => { T.ai.stop = true; $('#aiStop').disabled = true; };
+  drawAiKeys(); drawAi();
+}
+function drawAiKeys() {
+  const ks = T.ai.keys;
+  $('#aiKeyN').textContent = `(${ks.length}개 등록)`;
+  $('#aiKeys').innerHTML = ks.length ? `<table class="score"><thead><tr><th>종류</th><th>모델</th><th>키</th><th></th></tr></thead><tbody>${ks.map(k => `<tr><td>${esc(k.providerName)}</td><td>${esc(k.model)}</td><td>${esc(k.mask)}</td>
+    <td><button class="sm" data-kt="${esc(k.id)}">연결 확인</button> <button class="sm danger" data-kd="${esc(k.id)}">삭제</button></td></tr>`).join('')}</tbody></table>` : '<p>등록된 키가 없습니다.</p>';
+  $$('[data-kt]').forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = '확인 중…';
+    try { await call('tAiKeyTest', { id: b.dataset.kt }); b.textContent = '✅ 정상'; } catch (e) { b.textContent = '❌ 다시 확인'; toast(e.message, true); }
+    b.disabled = false;
+  });
+  $$('[data-kd]').forEach(b => b.onclick = async () => {
+    if (!await confirmBox('이 API 키를 목록에서 삭제할까요?')) return;
+    try { T.ai.keys = (await call('tAiKeyDel', { id: b.dataset.kd })).keys; drawAiKeys(); drawAi(); } catch (e) { toast(e.message, true); }
+  });
+}
+function drawAi() {
+  if (!T.ai || !$('#aiNew')) return;
+  const done = T.data.students.filter(s => s.quizStatus === 'submitted'), left = done.filter(s => !s.aiAt), off = T.ai.busy || !T.ai.keys.length;
+  $('#aiNew').textContent = `아직 안 한 ${left.length}명 AI 채점`; $('#aiNew').disabled = off || !left.length;
+  $('#aiRe').textContent = `제출한 ${done.length}명 전체 다시 채점`; $('#aiRe').disabled = off || !done.length;
+  $('#aiUse').checked = T.data.settings.aiGrade !== false;
+}
+async function gradeOneAi(id) {
+  for (let n = 0; ; n++) {
+    try { return await call('tAiGrade', { id }); }
+    catch (e) { if (n >= 2 || T.ai.stop || !/잠시 후 다시/.test(e.message)) throw e; await sleep(20000); } // 한도 초과면 20초 쉬고 다시
+  }
+}
+async function runAi(all) {
+  const ids = T.data.students.filter(s => s.quizStatus === 'submitted' && (all || !s.aiAt)).map(s => s.id);
+  if (!ids.length) return;
+  if (!await confirmBox(`${ids.length}명의 이해도 평가를 AI로 채점할까요?\n학생 1명당 API를 한 번 사용하며, 유료 키는 요금이 나올 수 있어요.\n선생님이 직접 바꾼 정답·오답 판정은 그대로 유지돼요.`)) return;
+  const a = T.ai, fails = []; let next = 0, done = 0;
+  a.busy = true; a.stop = false; drawAi();
+  $('#aiProg').classList.remove('hidden'); $('#aiStop').classList.remove('hidden'); $('#aiStop').disabled = false; $('#aiFail').innerHTML = '';
+  const show = () => { if (!$('#aiMsg')) return; $('#aiProg i').style.width = Math.round(done / ids.length * 100) + '%'; $('#aiMsg').textContent = `${done}/${ids.length}명 처리${fails.length ? ` · 실패 ${fails.length}명` : ''} — 끝날 때까지 이 창을 닫지 마세요.`; };
+  show();
+  const work = async () => { while (next < ids.length && !a.stop && S.role === 'teacher') { const id = ids[next++]; try { await gradeOneAi(id); } catch (e) { fails.push({ id, m: e.message }); } done++; show(); } };
+  await Promise.all(Array.from({ length: Math.min(3, a.keys.length) }, work));
+  a.busy = false;
+  if (!$('#aiMsg')) return;
+  $('#aiStop').classList.add('hidden');
+  $('#aiMsg').textContent = `${a.stop ? '중단함' : '완료'}: ${done - fails.length}명 채점${fails.length ? `, ${fails.length}명 실패(기존 점수 유지)` : ''}`;
+  $('#aiFail').innerHTML = fails.length ? `<div class="ans"><b class="bad-t">실패한 학생: ${fails.map(f => esc(f.id)).join(', ')}</b><br>${esc(fails[0].m)}</div>` : '';
+  await loadTeacher();
 }
 function drawLive() {
   const now = T.data.now, list = T.data.students.filter(s => s.quizStatus === 'inprogress' || s.locked);
@@ -1115,7 +1230,7 @@ function drawTable() {
     ${rows.map(s => `<tr class="click" data-id="${esc(s.id)}">
       <td><b>${esc(s.id)}</b></td><td>${esc(FIELD_SHORT[s.field] || '-')}</td>
       <td>${s.wsSubmitted ? '<span class="pill ok">제출</span>' : s.wsSaved ? '<span class="pill warn">작성 중</span>' : '<span class="pill">없음</span>'}</td>
-      <td>${qs(s)}</td><td>${s.score.leaves ? `<b style="color:var(--bad)">${s.score.leaves}</b>` : 0}${s.score.leavesAll > s.score.leaves ? `<br><span class="muted">(+${s.score.leavesAll - s.score.leaves} 인정)</span>` : ''}</td>
+      <td>${qs(s)}${s.aiAt ? `<br><span class="pill pri">AI</span>${s.aiCheck ? `<br><span class="pill warn">확인 ${s.aiCheck}</span>` : ''}` : ''}</td><td>${s.score.leaves ? `<b style="color:var(--bad)">${s.score.leaves}</b>` : 0}${s.score.leavesAll > s.score.leaves ? `<br><span class="muted">(+${s.score.leavesAll - s.score.leaves} 인정)</span>` : ''}</td>
       ${s.score.elements.map(e => `<td>${scoreCell(e)}</td>`).join('')}
       <td>${s.score.totals.auto}</td><td style="color:var(--rev);font-weight:700">${s.score.totals.review}</td>
       <td style="color:var(--bad);font-weight:700">${s.score.totals.deduct ? '−' + s.score.totals.deduct : 0}</td>
@@ -1169,11 +1284,12 @@ async function openDetail(id) {
     <div class="row" style="margin-top:8px"><button class="pri" id="saveRv">재검 점수·메모 저장</button></div>
 
     <h3>이해도 평가 ${({ none: '<span class="pill">미응시</span>', inprogress: '<span class="pill warn">응시 중</span>', submitted: '<span class="pill ok">제출</span>' })[q.status || 'none']} ${q.locked ? '<span class="pill bad">🔒 잠김</span>' : ''}</h3>
-    <p class="muted">시작 ${fmtTime(q.startedAt)} · 마감 ${fmtTime(q.deadline)} · 제출 ${fmtTime(q.submittedAt)}${q.unlocks ? ` · 잠금 해제 ${q.unlocks}회` : ''}</p>
+    <p class="muted">시작 ${fmtTime(q.startedAt)} · 마감 ${fmtTime(q.deadline)} · 제출 ${fmtTime(q.submittedAt)}${q.unlocks ? ` · 잠금 해제 ${q.unlocks}회` : ''}${q.ai ? ` · AI 채점 ${fmtTime(q.ai.at)} (${esc(q.ai.by)})` : ''}</p>
     <div class="row">
       ${q.locked ? '<button class="pri" data-act="tUnlock">잠금 해제</button>' : ''}
       ${q.status === 'inprogress' || q.status === 'submitted' ? `<span class="addmin">추가 시간 <input type="number" id="addMin" min="1" max="60" step="1" value="5" style="width:64px">분
         <button data-act="tAddTime" ${q.status === 'submitted' ? 'data-reopen="1"' : ''}>⏱ ${q.status === 'submitted' ? '추가 시간 주기(다시 풀기)' : '시간 늘리기'}</button></span>` : ''}
+      ${q.status === 'submitted' ? `<button id="aiOne">🤖 AI로 ${q.ai ? '다시 ' : ''}채점</button>` : ''}
       ${q.status === 'inprogress' ? '<button data-act="tForceSubmit">강제 제출</button>' : ''}
       ${q.status && q.status !== 'none' ? '<button class="danger" data-act="tResetQuiz">응시 초기화(재응시)</button>' : ''}
       ${(!q.status || q.status === 'none') && d.wsSubmitted ? '<button data-act="tReopenWs">활동지 제출 취소(다시 수정 허용)</button>' : ''}
@@ -1202,6 +1318,10 @@ async function openDetail(id) {
   o.addEventListener('click', e => { if (e.target === o) close(); });
   const showRvDesc = () => $$('[data-rv]', o).forEach(sel => { const e = +sel.dataset.rv; $(`[data-rvd="${e}"]`, o).textContent = sel.value === '' ? '' : rb[e].desc[+sel.value]; });
   $$('[data-rv]', o).forEach(sel => sel.onchange = showRvDesc); showRvDesc();
+  if ($('#aiOne', o)) $('#aiOne', o).onclick = async () => {
+    const b = $('#aiOne', o); b.disabled = true; b.textContent = '🤖 채점하는 중…';
+    try { await call('tAiGrade', { id }); toast('AI 채점을 마쳤습니다.'); openDetail(id); } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = '🤖 AI로 채점'; }
+  };
   $('#saveRv', o).onclick = async () => {
     const levels = $$('[data-rv]', o).map(s => s.value === '' ? null : Number(s.value));
     try { await call('tReview', { id, levels, memo: $('#memo', o).value }); toast('저장했습니다.'); openDetail(id); } catch (e) { toast(e.message, true); }
@@ -1229,7 +1349,8 @@ async function openDetail(id) {
 function quizReview(q, i, d) {
   const a = (d.answers || {})[q.id], res = ((d.quiz || {}).results || {})[q.id], ov = ((d.quiz || {}).overrides || {})[q.id];
   const submitted = (d.quiz || {}).status === 'submitted';
-  const final = d.score.quizOk[q.id];
+  const final = d.score.quizOk[q.id], ai = (((d.quiz || {}).ai || {}).results || {})[q.id];
+  const useAi = ai && T.data.settings.aiGrade !== false, mark = r => r && r.ok ? '<span class="ok-t">정답</span>' : '<span class="bad-t">오답</span>';
   const picked = a !== null && a !== undefined && a !== '' ? Number(a) : -1;
   let body = '';
   if (q.type === 'mc') body = q.options.map((op, k) => `<div>${k === q.key ? '✅' : (picked === k ? '❌' : '▫️')} ${k + 1}) ${esc(op)} ${picked === k ? '<b>← 학생 선택</b>' : ''}</div>`).join('');
@@ -1237,9 +1358,10 @@ function quizReview(q, i, d) {
   if (q.type === 'order') body = q.items.map((t, k) => ({ t, k, r: Number((a || [])[k]) || 99 })).sort((x, y) => x.r - y.r).map(x => `<div>${x.r === 99 ? '-' : x.r}번째 · ${esc(x.t)} <span class="muted">(연도 ${esc(q.key[x.k])})</span></div>`).join('');
   if (q.type === 'keyword') body = `<div class="ans">${esc(a || '(무응답)')}</div>`;
   if (q.type === 'essay') body = (q.parts || []).map((pt, k) => `<div style="margin:6px 0 2px"><b>${esc(pt.label)}</b></div><div class="ans">${esc((Array.isArray(a) && a[k]) || '(무응답)')}</div>`).join('');
-  return `<div class="q" style="margin-top:8px"><div class="qn">${i + 1}. <span class="pill">${EL_NAME[q.el]}</span> <span class="pill">${{ mc: '객관식', match: '원리-기술 연결', order: '순서 배열', keyword: '서술형(핵심어 자동채점)', essay: '서술형(활동지 비교 자동채점)' }[q.type]}</span> ${esc(q.prompt)}</div>
+  return `<div class="q" style="margin-top:8px"><div class="qn">${i + 1}. <span class="pill">${EL_NAME[q.el]}</span> <span class="pill">${{ mc: '객관식', match: '원리-기술 연결', order: '순서 배열', keyword: '서술형(핵심어 자동채점)', essay: '서술형' }[q.type]}</span> ${esc(q.prompt)}</div>
     ${body}
-    ${submitted ? `<div class="row" style="margin-top:8px">자동채점: ${res && res.ok ? '<span class="ok-t">정답</span>' : '<span class="bad-t">오답</span>'} ${res && res.detail ? `<span class="muted">${esc(res.detail)}</span>` : ''}
+    ${submitted ? `${ai ? `<div style="margin-top:8px">🤖 AI 채점: ${mark(ai)} ${ai.check ? '<span class="pill warn">교사 확인 권장</span>' : ''} ${esc(ai.detail)}</div>` : ''}
+      <div class="row" style="margin-top:8px"><span class="${useAi ? 'muted' : ''}">핵심어 채점${useAi ? '(참고용)' : ''}: ${mark(res)}</span> ${res && res.detail ? `<span class="muted">${esc(res.detail)}</span>` : ''}
       <span style="margin-left:auto">교사 판정
       <select data-ov="${q.id}" style="width:auto"><option value="" ${ov == null ? 'selected' : ''}>자동채점 따름</option><option value="1" ${ov === true ? 'selected' : ''}>정답 처리</option><option value="0" ${ov === false ? 'selected' : ''}>오답 처리</option></select>
       → ${final ? '<span class="ok-t">정답</span>' : '<span class="bad-t">오답</span>'}</span></div>` : ''}</div>`;
