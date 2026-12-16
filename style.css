@@ -271,3 +271,5 @@ body:has(#app.wide) #toTop{display:flex}
 .clsbar button span{opacity:.65;font-size:12px}
 .clsbar button.on{background:#2f5bea;border-color:#2f5bea;color:#fff}
 .clssum{flex-basis:100%;font-size:14px;color:var(--sub);margin-top:2px}
+/* 파일로 채점 */
+.gfile{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}

@@ -16,7 +16,7 @@ async function call(action, payload = {}) {
     if (!r.ok) throw new Error(r.error); return r.data;
   }
   if (!API_URL) throw new Error('config.js에 API_URL(Apps Script 웹앱 주소)이 설정되지 않았습니다.');
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), /^(tAiGrade|tAiKeyTest|tResetLeaves)$/.test(action) ? 180000 : 30000);
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), /^(tAiGrade|tAiKeyTest|tResetLeaves|tGradeExport|tGradeImport)$/.test(action) ? 180000 : 30000);
   let res;
   try {
     // text/plain: 사전 요청(preflight) 없이 Apps Script로 보내기 위함
@@ -1043,6 +1043,10 @@ async function initAi() {
       <label class="switch"><input type="checkbox" id="aiUse"> AI 채점 결과를 점수에 사용 <span class="muted">(끄면 핵심어 채점)</span></label></div>
     <div class="aiprog hidden" id="aiProg"><div class="pbar"><i></i></div><div class="muted" id="aiMsg"></div></div>
     <div id="aiFail"></div>
+    <div class="gfile"><b>📁 파일로 채점</b> <span class="muted">— API 키 없이, Claude에게 파일을 주고 채점을 맡길 때 사용해요. 학번 대신 임의 코드가 들어가요.</span>
+      <div class="row" style="margin-top:8px"><select id="gfCls" style="width:auto"></select>
+        <label class="switch"><input type="checkbox" id="gfNew" checked> 이미 AI 채점한 학생 제외</label>
+        <button id="gfOut">⬇ 채점용 파일 내려받기</button><button id="gfIn">⬆ 채점 결과 불러오기</button><input type="file" id="gfFile" accept=".json,application/json" class="hidden"></div></div>
     <details id="aiKeyBox"><summary>🔑 API 키 관리 <span id="aiKeyN"></span></summary>
       <p class="muted">키를 여러 개 등록하면 번갈아 쓰고, 한 키가 한도를 넘거나 오류가 나면 다음 키로 자동으로 넘어가요. 키는 선생님의 Apps Script 안에만 저장돼요.</p>
       <div id="aiKeys"></div>
@@ -1059,6 +1063,9 @@ async function initAi() {
     catch (x) { toast(x.message, true); }
     b.disabled = false;
   };
+  $('#gfOut').onclick = exportGrading; $('#gfCls').onchange = drawAi; $('#gfNew').onchange = drawAi;
+  $('#gfIn').onclick = () => $('#gfFile').click();
+  $('#gfFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importGrading(f); };
   $('#aiNew').onclick = () => runAi(false); $('#aiRe').onclick = () => runAi(true);
   $('#aiStop').onclick = () => { T.ai.stop = true; $('#aiStop').disabled = true; };
   drawAiKeys(); drawAi();
@@ -1084,6 +1091,43 @@ function drawAi() {
   $('#aiNew').textContent = `아직 안 한 ${left.length}명 AI 채점`; $('#aiNew').disabled = off || !left.length;
   $('#aiRe').textContent = `제출한 ${done.length}명 전체 다시 채점`; $('#aiRe').disabled = off || !done.length;
   $('#aiUse').checked = T.data.settings.aiGrade !== false;
+  const sel = $('#gfCls'), cur = sel.value, cs = [...new Set(done.map(s => clsOf(s.id)))].sort();
+  sel.innerHTML = '<option value="">전체 반</option>' + cs.map(c => `<option value="${esc(c)}">${esc(clsName(c))}</option>`).join('');
+  sel.value = cs.includes(cur) ? cur : '';
+  if (!T.gfBusy) { const n = gradingIds().length; $('#gfOut').textContent = `⬇ 채점용 파일 내려받기 (${n}명)`; $('#gfOut').disabled = !n; }
+}
+function gradingIds() {
+  const c = $('#gfCls').value, only = $('#gfNew').checked;
+  return T.data.students.filter(s => s.quizStatus === 'submitted' && (!c || clsOf(s.id) === c) && (!only || !s.aiAt)).map(s => s.id);
+}
+const gfErr = e => /알 수 없는 요청/.test(e.message) ? 'Apps Script의 Logic을 새 버전으로 배포한 뒤 사용할 수 있어요.' : e.message;
+async function exportGrading() {
+  const ids = gradingIds(), c = $('#gfCls').value;
+  if (!await confirmBox(`${ids.length}명의 답안을 채점용 파일로 내려받을까요?\n학번·전화번호·이메일은 가려지지만, 답안에 쓴 이름은 남을 수 있어요.\n이 파일을 Claude에게 주면 내용이 Anthropic 서버로 전송돼요.`)) return;
+  T.gfBusy = true; $('#gfOut').disabled = true; $('#gfOut').textContent = '파일을 만드는 중…';
+  try {
+    const r = await call('tGradeExport', { ids });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 1)], { type: 'application/json' }));
+    a.download = `채점용_${c ? clsName(c).replace(' ', '') : '전체'}_${new Date().toLocaleDateString('sv-SE')}.json`; a.click();
+    toast(`${r.students.length}명의 답안을 내려받았습니다. 다운로드 폴더를 확인하세요.`);
+  } catch (e) { toast(gfErr(e), true); }
+  T.gfBusy = false; drawAi();
+}
+async function importGrading(file) {
+  let list;
+  try { list = JSON.parse(await file.text()).results; } catch (e) { list = null; }
+  if (!Array.isArray(list) || !list.length || !list.every(x => x && x.code && Array.isArray(x.results))) return toast('채점 결과 파일이 아닙니다. 이름이 "채점결과_"로 시작하는 파일을 고르세요.', true);
+  if (!await confirmBox(`${list.length}명의 채점 결과를 점수에 반영할까요?\n이미 AI 채점한 학생은 새 결과로 바뀌고, 선생님이 직접 바꾼 판정은 그대로 유지돼요.`)) return;
+  const b = $('#gfIn'), sum = { saved: 0, unknown: 0, bad: 0 }; b.disabled = true;
+  try {
+    for (let i = 0; i < list.length; i += 10) {
+      b.textContent = `반영하는 중… (${i}/${list.length})`;
+      const r = await call('tGradeImport', { results: list.slice(i, i + 10) });
+      Object.keys(sum).forEach(k => sum[k] += r[k]);
+    }
+    $('#aiFail').innerHTML = `<div class="ans"><b>채점 결과 반영: ${sum.saved}명 완료</b>${sum.unknown ? `<br>${sum.unknown}명은 파일을 받은 뒤 다시 제출했거나 교사 비밀번호가 바뀌어 반영하지 않았어요. 채점용 파일을 다시 받아 주세요.` : ''}${sum.bad ? `<br>${sum.bad}명은 빠진 문항이 있어 반영하지 않았어요.` : ''}</div>`;
+  } catch (e) { toast(gfErr(e) + (sum.saved ? ` (${sum.saved}명까지 반영됨)` : ''), true); }
+  b.disabled = false; b.textContent = '⬆ 채점 결과 불러오기'; await loadTeacher();
 }
 async function gradeOneAi(id) {
   for (let n = 0; ; n++) {
