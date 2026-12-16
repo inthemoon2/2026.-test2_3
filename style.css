@@ -265,3 +265,9 @@ body:has(#app.wide) #toTop{display:flex}
 .aiprog .pbar i{display:block;height:100%;width:0;background:#2f5bea;transition:width .3s}
 #aiKeyBox{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
 #aiKeyBox summary{cursor:pointer;font-weight:700}
+/* 반별 보기 */
+.clsbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0}
+.clsbar button{border-radius:99px;padding:6px 14px}
+.clsbar button span{opacity:.65;font-size:12px}
+.clsbar button.on{background:#2f5bea;border-color:#2f5bea;color:#fff}
+.clssum{flex-basis:100%;font-size:14px;color:var(--sub);margin-top:2px}

@@ -938,7 +938,7 @@ function showLock() {
 function hideLock() { const o = $('#lockOv'); if (o) { o.remove(); clearInterval(lockPoll); enterFullscreen().then(v => { if (S.quiz) S.quiz.fs = v; }); } }
 
 /* ═════════════ 교사 화면 ═════════════ */
-const T = { data: null, filter: '', auto: true };
+const T = { data: null, filter: '', cls: '', auto: true };
 async function renderTeacher() {
   clearTimers();
   setWho(`교사 <button class="sm" id="lo">로그아웃</button>`); $('#lo').onclick = logout;
@@ -951,10 +951,11 @@ async function renderTeacher() {
     <div class="card"><div class="charts"><div class="chart" id="chHist"></div><div class="chart" id="chEl"></div></div></div>
     <div class="card"><div class="row" style="margin-bottom:8px">
       <h2 style="margin:0">학생별 점수 현황</h2>
-      <input type="text" id="flt" placeholder="학번 검색 (예: 23 → 2반 3…)" style="width:220px;margin-left:12px" value="${esc(T.filter)}">
+      <input type="text" id="flt" placeholder="학번 검색 (예: 1803)" style="width:180px;margin-left:12px" value="${esc(T.filter)}">
       <label class="switch"><input type="checkbox" id="autoR" ${T.auto ? 'checked' : ''}> 15초 자동 새로고침</label>
       <span style="margin-left:auto" class="row"><button id="rf">새로고침</button><button id="csv">CSV 내려받기</button>${DEMO ? '' : '<button id="sheetOut">점수표 시트에 저장</button>'}</span></div>
       <div class="legend"><span class="sc"><span class="a">가 = 가채점(자동)</span></span><span class="sc"><span class="r">재 = 교사 재검</span></span><span>이해 = 이해도 평가 정답 수</span><span class="sc"><span class="d">감 = 이해도 감점(급간 하향)</span></span><span><b>= 최종</b></span></div>
+      <div class="clsbar" id="clsBar"></div>
       <div class="tblwrap tall" id="tbl">불러오는 중…</div></div>`;
   $('#flt').oninput = e => { T.filter = e.target.value.trim(); drawTable(); };
   $('#autoR').onchange = e => { T.auto = e.target.checked; };
@@ -1220,8 +1221,8 @@ function scoreCell(e) {
 const FIELD_SHORT = { cv: '비전', nlp: '자연어', speech: '음성' };
 function drawTable() {
   const rb = T.data.rubric;
-  let rows = T.data.students;
-  if (T.filter) rows = rows.filter(s => s.id.includes(T.filter));
+  drawClassBar();
+  const rows = shownStudents();
   const qs = s => s.locked ? '<span class="pill bad">🔒 잠김</span>' : { none: '<span class="pill">미응시</span>', inprogress: '<span class="pill warn">응시 중</span>', submitted: '<span class="pill ok">제출</span>' }[s.quizStatus];
   $('#tbl').innerHTML = rows.length ? `<table class="score"><thead><tr>
     <th>학번</th><th>분야</th><th>활동지</th><th>이해도</th><th>이탈</th>
@@ -1235,15 +1236,29 @@ function drawTable() {
       <td>${s.score.totals.auto}</td><td style="color:var(--rev);font-weight:700">${s.score.totals.review}</td>
       <td style="color:var(--bad);font-weight:700">${s.score.totals.deduct ? '−' + s.score.totals.deduct : 0}</td>
       <td style="font-weight:800;font-size:15px">${s.score.totals.final}${s.score.baseApplied ? '<br><span class="muted">기본점수</span>' : ''}</td></tr>`).join('')}
-    </tbody></table>` : '<p style="padding:16px">아직 접속한 학생이 없습니다.</p>';
+    </tbody></table>` : `<p style="padding:16px">${T.data.students.length ? '조건에 맞는 학생이 없습니다.' : '아직 접속한 학생이 없습니다.'}</p>`;
   $$('#tbl tr.click').forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));
+}
+/* 반별 보기: 학번 앞 2자리(학년+반)로 구분 */
+const clsOf = id => String(id).slice(0, 2);
+const clsName = c => `${c[0]}학년 ${c[1]}반`;
+function shownStudents() { return T.data.students.filter(s => (!T.cls || clsOf(s.id) === T.cls) && (!T.filter || s.id.includes(T.filter))); }
+function drawClassBar() {
+  const all = T.data.students, cs = [...new Set(all.map(s => clsOf(s.id)))].sort();
+  if (T.cls && !cs.includes(T.cls)) T.cls = '';
+  const rows = shownStudents(), avg = rows.length ? (rows.reduce((a, s) => a + s.score.totals.final, 0) / rows.length).toFixed(1) : '-';
+  $('#clsBar').innerHTML = `<button data-c="" class="${T.cls ? '' : 'on'}" aria-pressed="${!T.cls}">전체 <span>${all.length}</span></button>` +
+    cs.map(c => `<button data-c="${esc(c)}" class="${T.cls === c ? 'on' : ''}" aria-pressed="${T.cls === c}">${esc(clsName(c))} <span>${all.filter(s => clsOf(s.id) === c).length}</span></button>`).join('') +
+    `<div class="clssum">${T.cls ? esc(clsName(T.cls)) : '전체'}${T.filter ? ` · "${esc(T.filter)}" 검색` : ''}: <b>${rows.length}명</b> · 활동지 제출 <b>${rows.filter(s => s.wsSubmitted).length}</b> · 이해도 제출 <b>${rows.filter(s => s.quizStatus === 'submitted').length}</b> · 평균 최종 점수 <b>${avg}</b></div>`;
+  $$('#clsBar button').forEach(b => b.onclick = () => { T.cls = b.dataset.c; drawTable(); });
+  $('#csv').textContent = T.cls || T.filter ? `CSV 내려받기 (${rows.length}명)` : 'CSV 내려받기';
 }
 function downloadCsv() {
   const rb = T.data.rubric, H = ['학번', '분야', '활동지', '이해도평가', '이탈(인정제외)'];
   rb.forEach(r => H.push(r.name + ' 가채점', r.name + ' 재검', r.name + ' 이해도', r.name + ' 감점', r.name + ' 최종'));
   H.push('가채점 총점', '재검 총점', '이해도 감점', '최종 점수', '교사 메모');
   const Ls = [H];
-  T.data.students.forEach(s => {
+  shownStudents().forEach(s => {
     const r = [s.id, s.field || '', s.wsSubmitted ? '제출' : '미제출', s.quizStatus, s.score.leaves];
     s.score.elements.forEach(e => r.push(e.auto, e.review == null ? '' : e.review, e.quiz || '', e.deduct ? -e.deduct : 0, e.final));
     r.push(s.score.totals.auto, s.score.totals.review, -s.score.totals.deduct, s.score.totals.final, s.memo || '');
@@ -1251,7 +1266,7 @@ function downloadCsv() {
   });
   const csv = '﻿' + Ls.map(r => r.map(v => { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v) && isNaN(Number(v))) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',')).join('\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-  a.download = '딥러닝수행평가_점수_' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
+  a.download = '딥러닝수행평가_점수_' + (T.cls ? clsName(T.cls).replace(' ', '') + '_' : '') + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
 }
 
 async function openDetail(id) {
