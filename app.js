@@ -221,7 +221,7 @@ async function renderStudentHome() {
   <div class="steps2">
     <div class="card stepcard"><span class="num">1</span><h2>1차시 · 활동지 ${wsState}</h2>
       <div class="row" style="margin:6px 0 10px"><div class="ring" style="--p:${prog.pct}"><span>${prog.pct}%</span></div>
-        <div class="muted">완성 항목 ${prog.on}/${prog.total}개${prog.on === prog.total ? ' · 📄 보고서 PDF를 만들 수 있어요' : ''}<br>${m.wsSaved ? '마지막 저장 ' + fmtTime(m.wsSaved) : '자동 저장됩니다'}</div></div>
+        <div class="muted">완성 항목 ${prog.on}/${prog.total}개${prog.on ? ' · 📄 보고서 PDF를 만들 수 있어요' : ''}<br>${m.wsSaved ? '마지막 저장 ' + fmtTime(m.wsSaved) : '자동 저장됩니다'}</div></div>
       <button class="pri" id="goWs">${m.wsSubmitted || !st.wsOpen ? '활동지 보기' : '활동지 이어서 쓰기'}</button>
       ${!st.wsOpen && !m.wsSubmitted ? '<p class="muted">지금은 작성 시간이 아닙니다(읽기 전용).</p>' : ''}
     </div>
@@ -540,7 +540,7 @@ async function renderWorksheet() {
   };
   $('#submitWs').onclick = async () => {
     const p = progressOf(S.ws);
-    if (!await confirmBox(`완성 항목 ${p.on}/${p.total}개를 채웠어요.\n최종 제출하면 더 이상 수정할 수 없습니다.\n(2차시 이해도 평가를 시작해도 자동으로 제출 처리됩니다.)\n제출할까요?`, '제출')) return;
+    if (!await confirmBox(`완성 항목 ${p.on}/${p.total}개를 채웠어요.${p.on < p.total ? '\n다 채우지 않아도 제출할 수 있지만, 빈 항목은 점수가 낮아질 수 있어요.' : ''}\n최종 제출하면 더 이상 수정할 수 없습니다.\n(2차시 이해도 평가를 시작해도 자동으로 제출 처리됩니다.)\n제출할까요?`, '제출')) return;
     try { await call('submitWs', { ws: S.ws }); dirty = false; confetti(); toast('제출되었습니다. 수고했어요!'); renderStudentHome(); } catch (e) { toast(e.message, true); }
   };
 }
@@ -652,9 +652,9 @@ function renderReportCard(c) {
   const el = $('#secR'); if (!el) return;
   const left = c.filter(x => !x.ok);
   el.innerHTML = `<h2>📄 내 탐구 보고서 (PDF)</h2>` + (left.length
-    ? `<p class="muted">활동지를 모두 채우면 보고서 PDF를 만들 수 있어요. 남은 항목 ${left.length}개:</p>
+    ? `<p class="muted">지금까지 쓴 내용으로 보고서 PDF를 만들 수 있어요. 아직 비었거나 부족한 항목이 ${left.length}개 있어요(보고서에는 빈칸으로 나와요):</p>
        <ul class="todo">${left.map(x => `<li><a href="#sec${x.sec}">${esc(x.t)}</a></li>`).join('')}</ul>
-       <button disabled>📄 보고서 미리보기·PDF 만들기</button>`
+       <button class="pri" id="rptBtn">📄 보고서 미리보기·PDF 만들기</button>`
     : `<p class="muted">모든 항목을 채웠어요! 활동지 내용과 실험실 그림으로 보고서를 만듭니다. 미리보기에서 확인한 뒤 PDF로 내려받으세요.</p>
        <button class="pri" id="rptBtn">📄 보고서 미리보기·PDF 만들기</button>`);
   $$('.todo a', el).forEach(a => a.onclick = e => { e.preventDefault(); const t = $(a.getAttribute('href')); if (t) t.scrollIntoView({ behavior: 'smooth' }); });
