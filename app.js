@@ -1005,7 +1005,7 @@ const money = usd => { if (usd == null) return '단가 미등록'; const w = usd
 function costBar() {
   const c = T.data.aiTotal; if (!c) return '';
   const done = T.data.students.filter(s => s.quizStatus === 'submitted'), paid = done.filter(s => s.aiUsd != null), left = done.filter(s => !s.aiAt).length;
-  const test = T.aiTest && T.aiTest.rows.find(r => r.mode === aiMode() && r.cost && r.cost.usd != null);
+  const test = aiRef();
   const avg = test ? test.cost.usd : paid.length ? paid.reduce((a, s) => a + s.aiUsd, 0) / paid.length : null;
   return `<div class="costbar"><span>💰 <b>AI 채점 비용</b></span>
     <span>지금까지 <b class="big">${money(c.usd)}</b> · 호출 ${c.calls}회</span>
@@ -1058,9 +1058,9 @@ async function initAi() {
   $('#aiBody').className = '';
   $('#aiBody').innerHTML = `<p class="muted">AI가 서술형 답안의 <b>뜻</b>을 판단해요. 학번은 보내지 않고 답안(고르면 활동지 내용도)만 보내요.</p>
     <div class="row" style="margin-bottom:8px"><label class="switch">보낼 내용 <select id="aiMode" style="width:auto"><option value="ws">활동지 + 답안 (활동지와 비교)</option><option value="answer">답안만 (비용 절약)</option></select></label>
-      <label class="switch">사용할 키 <select id="aiKeySel" style="width:auto"></select></label></div>
+      <label class="switch">모델 <select id="aiModel" style="width:auto"></select></label></div>
     <div class="aitest"><b>🧪 1명만 비용 시험</b> <label class="switch">학번 <input type="text" id="atId" value="1101" maxlength="4" inputmode="numeric" style="width:80px"></label><button id="atGo">비용 시험</button>
-      <span class="muted">두 방식으로 한 번씩, 모두 2번 호출해 비교해요. 점수는 바뀌지 않아요.</span><div id="atOut"></div></div>
+      <span class="muted">위에서 고른 내용·모델로 <b>1번만</b> 호출해요. 모델을 바꿔 다시 누르면 아래에 쌓여 비교할 수 있어요. 점수는 바뀌지 않아요.</span><div id="atOut"></div></div>
     <div class="row"><button class="pri" id="aiNew"></button><button id="aiRe"></button><button class="danger hidden" id="aiStop">중단</button>
       <label class="switch"><input type="checkbox" id="aiUse"> AI 채점 결과를 점수에 사용 <span class="muted">(끄면 핵심어 채점)</span></label></div>
     <div class="aiprog hidden" id="aiProg"><div class="pbar"><i></i></div><div class="muted" id="aiMsg"></div></div>
@@ -1076,7 +1076,7 @@ async function initAi() {
       <div class="row" style="margin-top:8px"><label class="switch">종류 <select id="aiPv" style="width:auto"><option value="">자동 구분</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="claude">Claude</option></select></label>
         <label class="switch">모델 <input type="text" id="aiMd" placeholder="비우면 기본 모델" style="width:190px"></label><button class="pri" id="aiAdd">키 추가</button></div>
     </details>`;
-  T.ai = { keys: r.keys, busy: false, stop: false };
+  T.ai = { keys: r.keys, models: r.models || [], busy: false, stop: false };
   if (!r.keys.length) $('#aiKeyBox').open = true;
   $('#aiUse').onchange = async e => { try { await call('tSettings', { settings: { aiGrade: e.target.checked } }); toast('설정 저장됨'); loadTeacher(); } catch (x) { toast(x.message, true); } };
   $('#aiAdd').onclick = async () => {
@@ -1089,7 +1089,7 @@ async function initAi() {
   $('#gfIn').onclick = () => $('#gfFile').click();
   $('#gfFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importGrading(f); };
   $('#aiMode').value = aiMode(); $('#aiMode').onchange = e => { store('dl_aimode', e.target.value); drawSettings(); };
-  $('#aiKeySel').onchange = e => { T.ai.keyId = e.target.value; T.aiTest = null; drawAiTest(); drawSettings(); };
+  $('#aiModel').onchange = e => { store('dl_aimodel', e.target.value); drawSettings(); };
   $('#atGo').onclick = runAiTest; drawAiTest();
   $('#aiNew').onclick = () => runAi(false); $('#aiRe').onclick = () => runAi(true);
   $('#aiStop').onclick = () => { T.ai.stop = true; $('#aiStop').disabled = true; };
@@ -1097,23 +1097,24 @@ async function initAi() {
 }
 const AI_Q = ['q1', 'q2', 'q5', 'q3', 'q4'], MODE_NAME = { ws: '활동지 + 답안', answer: '답안만' };
 const aiMode = () => store('dl_aimode') || 'ws';
-const aiOpt = () => ({ mode: aiMode(), keyId: (T.ai && T.ai.keyId) || '' });
-/* 같은 학생·같은 키로 두 방식을 차례로 채점해 비용과 판정을 비교한다 (저장하지 않음) */
+// 고른 모델: 그 회사 키가 없으면 '' (키에 설정된 모델)
+const aiModel = () => { const m = T.ai && T.ai.models.find(x => x.id === store('dl_aimodel')); return m && T.ai.keys.some(k => k.provider === m.provider) ? m.id : ''; };
+const aiOpt = () => ({ mode: aiMode(), model: aiModel() });
+const aiRef = () => T.aiTest && T.aiTest.rows.find(r => r.mode === aiMode() && r.sel === aiModel() && r.cost && r.cost.usd != null);
+/* 고른 내용·모델로 1번 채점해 비용과 판정을 본다 (저장하지 않음). 결과는 쌓아서 비교한다 */
 async function runAiTest() {
   // 이전 서버는 시험 표시를 무시하고 점수를 저장하므로 호출하지 않는다
   if (!T.data.aiTotal) return toast('Apps Script의 Logic을 새 버전으로 배포한 뒤 사용할 수 있어요.', true);
-  const id = $('#atId').value.trim(), s = T.data.students.find(x => x.id === id), key = T.ai.keys.find(k => k.id === T.ai.keyId) || T.ai.keys[0];
-  if (!key) return toast('먼저 API 키를 등록하세요.', true);
+  const id = $('#atId').value.trim(), s = T.data.students.find(x => x.id === id), mode = aiMode(), sel = aiModel();
+  if (!T.ai.keys.length) return toast('먼저 API 키를 등록하세요.', true);
   if (!s) return toast(`학번 ${id} 학생을 찾을 수 없습니다.`, true);
   if (s.quizStatus !== 'submitted') return toast(`학번 ${id} 학생은 이해도 평가를 제출하지 않았습니다.`, true);
-  if (!await confirmBox(`학번 ${id}의 답안으로 비용을 시험할까요?\n${key.providerName} · ${key.model} 모델을 2번 호출하며 실제 요금이 나와요.\n학번은 보내지 않고, 점수도 바뀌지 않아요.`)) return;
-  const b = $('#atGo'); b.disabled = true; T.aiTest = { id, rows: [] };
+  if (!await confirmBox(`학번 ${id}의 답안으로 비용을 시험할까요?\n모델: ${sel || '키에 설정된 모델'} / 보낼 내용: ${MODE_NAME[mode]}\nAI를 1번 호출하며 실제 요금이 나와요.\n학번은 보내지 않고, 점수도 바뀌지 않아요.`)) return;
+  const b = $('#atGo'); b.disabled = true; b.textContent = '채점 중…';
+  if (!T.aiTest || T.aiTest.id !== id) T.aiTest = { id, rows: [] };
   try {
-    for (const mode of ['ws', 'answer']) {
-      b.textContent = `${MODE_NAME[mode]} 채점 중…`;
-      const r = await call('tAiGrade', { id, dry: true, mode, keyId: key.id });
-      T.aiTest.rows.push({ mode, ...r }); T.data.aiTotal = r.total; drawAiTest(); drawSettings();
-    }
+    const r = await call('tAiGrade', { id, dry: true, mode, model: sel });
+    T.aiTest.rows = T.aiTest.rows.filter(x => x.mode !== mode || x.sel !== sel).concat({ mode, sel, ...r }); T.data.aiTotal = r.total; drawAiTest(); drawSettings();
   } catch (e) { toast(gfErr(e), true); }
   if ($('#atGo')) { $('#atGo').disabled = false; $('#atGo').textContent = '비용 시험'; }
   await refreshAiKeys(); loadTeacher();
@@ -1122,19 +1123,19 @@ async function refreshAiKeys() { try { T.ai.keys = (await call('tAiKeys')).keys;
 function drawAiTest() {
   const el = $('#atOut'), t = T.aiTest; if (!el) return;
   if (!t || !t.rows.length) { el.innerHTML = ''; return; }
-  const n = T.data.students.filter(s => s.quizStatus === 'submitted').length, [a, b] = t.rows, has = r => r && r.cost && r.cost.usd != null;
-  const diff = b ? AI_Q.filter(q => a.results[q] && b.results[q] && a.results[q].ok !== b.results[q].ok).length : 0;
-  const pct = has(a) && has(b) && a.cost.usd ? Math.round((1 - b.cost.usd / a.cost.usd) * 100) : null;
+  const n = T.data.students.filter(s => s.quizStatus === 'submitted').length;
+  const diff = AI_Q.filter(q => new Set(t.rows.filter(r => r.results[q]).map(r => r.results[q].ok)).size > 1);
   el.innerHTML = `<div class="scrollx"><table class="score" style="margin-top:8px"><thead><tr><th>학번 ${esc(t.id)}</th><th>모델</th><th>보낸 토큰</th><th>받은 토큰<br>(생각 포함)</th><th>1명 비용</th><th>제출한 ${n}명 모두 채점하면</th><th>서술형 판정</th></tr></thead><tbody>
     ${t.rows.map(r => `<tr><td><b>${MODE_NAME[r.mode]}</b></td>${r.cost ? `<td>${esc(r.cost.model)}</td><td>${r.cost.in.toLocaleString()}</td><td>${r.cost.out.toLocaleString()}</td><td><b>${money(r.cost.usd)}</b></td><td>${money(r.cost.usd == null ? null : r.cost.usd * n)}</td>` : `<td colspan="5">${r.by === '무응답' ? '답안이 모두 비어 있어 AI를 부르지 않음 (비용 없음)' : '응답에 사용량이 없어 비용을 계산하지 못함'}</td>`}
       <td>${AI_Q.filter(q => r.results[q]).map(q => `<span title="${esc(r.results[q].detail)}">${r.results[q].ok ? '⭕' : '❌'}${r.results[q].check ? '<b class="bad-t">?</b>' : ''}</span>`).join(' ')}</td></tr>`).join('')}</tbody></table></div>
-    <p class="muted">${pct == null ? '' : `답안만 보내면 비용이 ${Math.abs(pct)}% ${pct >= 0 ? '줄었어요' : '늘었어요'}. `}${b ? `판정이 다른 문항은 ${diff}개입니다. ` : ''}⭕❌에 마우스를 올리면 판정 이유가 보여요. '?'는 교사 확인 권장입니다.</p>`;
+    <p class="muted">${t.rows.length > 1 ? (diff.length ? `<b class="bad-t">판정이 서로 다른 문항: ${diff.map(q => AI_Q.indexOf(q) + 1).join(', ')}번</b> ` : '모든 문항의 판정이 같아요. ') : ''}⭕❌에 마우스를 올리면 판정 이유가 보여요. '?'는 교사 확인 권장입니다.</p>`;
 }
 function drawAiKeys() {
   const ks = T.ai.keys;
-  if (!ks.some(k => k.id === T.ai.keyId)) T.ai.keyId = '';
-  $('#aiKeySel').innerHTML = `<option value="">${ks.length > 1 ? '모두 번갈아 (시험은 첫 번째 키)' : ks.length ? '등록된 키' : '키 없음'}</option>` + ks.map(k => `<option value="${esc(k.id)}">${esc(k.providerName)} · ${esc(k.model)} (${esc(k.mask)})</option>`).join('');
-  $('#aiKeySel').value = T.ai.keyId;
+  const ms = T.ai.models.filter(m => ks.some(k => k.provider === m.provider)).sort((a, b) => a.out - b.out || a.in - b.in);
+  // 어림값: 보내는 토큰 3,600 · 받는 토큰 1,500으로 가정
+  $('#aiModel').innerHTML = '<option value="">키에 설정된 모델</option>' + ms.map(m => { const w = (m.in * 3600 + m.out * 1500) / 1e6 * krwRate(); return `<option value="${esc(m.id)}">${esc(m.id)} — 1명 약 ${w < 10 ? w.toFixed(1) : Math.round(w)}원(어림)</option>`; }).join('');
+  $('#aiModel').value = aiModel();
   $('#aiKeyN').textContent = `(${ks.length}개 등록)`;
   $('#aiKeys').innerHTML = ks.length ? `<table class="score"><thead><tr><th>종류</th><th>모델</th><th>키</th><th>누적 비용</th><th></th></tr></thead><tbody>${ks.map(k => `<tr><td>${esc(k.providerName)}</td><td>${esc(k.model)}</td><td>${esc(k.mask)}</td><td>${k.used ? `${money(k.used.usd)}<br><span class="muted">${k.used.calls}회</span>` : '-'}</td>
     <td><button class="sm" data-kt="${esc(k.id)}">연결 확인</button> <button class="sm danger" data-kd="${esc(k.id)}">삭제</button></td></tr>`).join('')}</tbody></table>` : '<p>등록된 키가 없습니다.</p>';
@@ -1201,15 +1202,15 @@ async function gradeOneAi(id) {
 async function runAi(all) {
   const ids = T.data.students.filter(s => s.quizStatus === 'submitted' && (all || !s.aiAt)).map(s => s.id);
   if (!ids.length) return;
-  const ref = T.aiTest && T.aiTest.rows.find(r => r.mode === aiMode() && r.cost && r.cost.usd != null);
-  if (!await confirmBox(`${ids.length}명의 이해도 평가를 AI로 채점할까요?\n보낼 내용: ${MODE_NAME[aiMode()]}\n${ref ? `예상 비용: ${money(ref.cost.usd * ids.length)}` : '예상 비용을 보려면 먼저 1명 비용 시험을 해 보세요.'}\n학생 1명당 API를 한 번 사용하며, 유료 키는 요금이 나올 수 있어요.\n선생님이 직접 바꾼 정답·오답 판정은 그대로 유지돼요.`)) return;
+  const ref = aiRef(), kn = a0 => a0.filter(k => !aiModel() || k.provider === T.ai.models.find(m => m.id === aiModel()).provider).length;
+  if (!await confirmBox(`${ids.length}명의 이해도 평가를 AI로 채점할까요?\n모델: ${aiModel() || '키에 설정된 모델'} / 보낼 내용: ${MODE_NAME[aiMode()]}\n${ref ? `예상 비용: ${money(ref.cost.usd * ids.length)}` : '예상 비용을 보려면 먼저 1명 비용 시험을 해 보세요.'}\n학생 1명당 API를 한 번 사용하며, 유료 키는 요금이 나올 수 있어요.\n선생님이 직접 바꾼 정답·오답 판정은 그대로 유지돼요.`)) return;
   const a = T.ai, fails = []; let next = 0, done = 0;
   a.busy = true; a.stop = false; drawAi();
   $('#aiProg').classList.remove('hidden'); $('#aiStop').classList.remove('hidden'); $('#aiStop').disabled = false; $('#aiFail').innerHTML = '';
   const show = () => { if (!$('#aiMsg')) return; $('#aiProg i').style.width = Math.round(done / ids.length * 100) + '%'; $('#aiMsg').textContent = `${done}/${ids.length}명 처리${fails.length ? ` · 실패 ${fails.length}명` : ''} — 끝날 때까지 이 창을 닫지 마세요.`; };
   show();
   const work = async () => { while (next < ids.length && !a.stop && S.role === 'teacher') { const id = ids[next++]; try { await gradeOneAi(id); } catch (e) { fails.push({ id, m: e.message }); } done++; show(); } };
-  await Promise.all(Array.from({ length: a.keyId ? 1 : Math.min(3, a.keys.length) }, work));
+  await Promise.all(Array.from({ length: Math.min(3, kn(a.keys)) }, work));
   a.busy = false;
   if (!$('#aiMsg')) return;
   $('#aiStop').classList.add('hidden');
