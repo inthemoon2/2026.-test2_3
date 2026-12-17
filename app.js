@@ -46,7 +46,7 @@ function fmtTime(ms) { if (!ms) return '-'; return new Date(Number(ms)).toLocale
 function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
 function sess(v) { try { if (v === undefined) return JSON.parse(sessionStorage.getItem('dl_sess') || 'null'); if (v === null) sessionStorage.removeItem('dl_sess'); else sessionStorage.setItem('dl_sess', JSON.stringify(v)); } catch (e) { return null; } }
 function modal(html, opts = {}) {
-  const o = document.createElement('div'); o.className = 'overlay'; o.innerHTML = `<div class="panel ${opts.big ? 'big' : ''}">${html}</div>`;
+  const o = document.createElement('div'); o.className = 'overlay'; o.innerHTML = `<div class="panel ${opts.full ? 'full' : opts.big ? 'big' : ''}">${html}</div>`;
   $('#layer').appendChild(o); return o;
 }
 function confirmBox(msg, okText = '확인') {
@@ -685,9 +685,9 @@ function quizIntro() {
     <ul>
       <li><b>서술형 5문항</b>입니다. ① 핵심 기술 3가지와 원리 ② 기술 간 공통점·차이점과 근거 ③ 실생활 적용 사례에 쓰인 기술과 활용 방법 ④ 딥러닝 실험 기록 ⑤ 결과의 의미와 한계</li>
       <li>1차시에 내가 쓴 활동지 내용과 비교해 채점합니다. 활동지는 볼 수 없으니 <b>이해한 내용을 내 말로</b> 쓰세요.</li>
-      <li>'보고서 작성·발표'는 문제가 없고, 활동지 점수가 그대로 반영됩니다.</li>
+      <li>'보고서 작성·발표'는 문제가 없고, 활동지를 제출하면 15점입니다. 활동지에 빈 항목이 있으면 급간별로 점수가 내려갑니다.</li>
       <li>제한 시간은 <b>${st.quizMinutes}분</b>이며, 시간이 끝나면 자동 제출됩니다.</li>
-      <li>틀린 문항 1개마다 해당 평가 요소(핵심 기술 원리 / 기술 발전 흐름·활용 사례 / 딥러닝 활용 탐구) 점수가 <b>한 급간씩</b> 내려갑니다.</li>
+      <li>핵심 기술 원리 / 기술 발전 흐름·활용 사례 / 딥러닝 활용 탐구 점수는 <b>여기에 쓴 답안</b>으로 정합니다. 답을 하나도 쓰지 않은 평가 요소는 <b>최하점</b>입니다.</li>
       <li>다른 탭·창으로 이동, 전체화면 해제, 복사·붙여넣기, 새로고침은 <b>이탈로 기록</b>됩니다.</li>
       <li>이탈이 <b>${st.leaveLimit}회</b> 기록되면 평가가 잠기고, 선생님이 확인 후 해제합니다. 실수로 이탈했다면 손을 들고 선생님께 말하세요.</li>
       <li>시작하면 활동지는 자동으로 제출되어 더 이상 수정할 수 없습니다.</li>
@@ -954,7 +954,7 @@ async function renderTeacher() {
       <input type="text" id="flt" placeholder="학번 검색 (예: 1803)" style="width:180px;margin-left:12px" value="${esc(T.filter)}">
       <label class="switch"><input type="checkbox" id="autoR" ${T.auto ? 'checked' : ''}> 15초 자동 새로고침</label>
       <span style="margin-left:auto" class="row"><button id="rf">새로고침</button><button id="csv">CSV 내려받기</button>${DEMO ? '' : '<button id="sheetOut">점수표 시트에 저장</button>'}</span></div>
-      <div class="legend"><span class="sc"><span class="a">가 = 가채점(자동)</span></span><span class="sc"><span class="r">재 = 교사 재검</span></span><span>이해 = 이해도 평가 정답 수</span><span class="sc"><span class="d">감 = 이해도 감점(급간 하향)</span></span><span><b>= 최종</b></span></div>
+      <div class="legend"><span class="sc"><span class="a">가 = 가채점(자동)</span></span><span class="sc"><span class="r">재 = 교사 재검</span></span><span>이해 = 이해도 평가 정답 수</span><span><b>= 최종(재검이 있으면 재검)</b></span></div>
       <div class="clsbar" id="clsBar"></div>
       <div class="tblwrap tall" id="tbl">불러오는 중…</div></div>`;
   $('#flt').oninput = e => { T.filter = e.target.value.trim(); drawTable(); };
@@ -1176,7 +1176,7 @@ function parseRoster(txt) {
   return ids;
 }
 function missingByClass() {
-  const list = T.data.students, roster = parseRoster(T.data.settings.roster);
+  const list = T.data.students, roster = parseRoster(T.data.settings.roster), gone = new Set(T.data.excluded || []);
   const byCls = {};
   list.forEach(s => { (byCls[s.id.slice(0, 2)] = byCls[s.id.slice(0, 2)] || []).push(s); });
   return Object.keys(byCls).sort().map(cls => {
@@ -1186,6 +1186,7 @@ function missingByClass() {
       guessed = true; const mx = Math.max(...st.map(s => +s.id.slice(2)));
       for (let n = 1; n <= mx; n++) expected.push(cls + String(n).padStart(2, '0'));
     }
+    expected = expected.filter(id => !gone.has(id));
     const absent = expected.filter(id => !have.has(id)).sort();
     const anyWs = st.some(s => s.wsSubmitted), anyQuiz = st.some(s => s.quizStatus === 'submitted');
     const noWs = anyWs ? st.filter(s => !s.wsSubmitted).map(s => s.id) : [];
@@ -1195,21 +1196,27 @@ function missingByClass() {
   });
 }
 function drawMissing() {
-  const rows = missingByClass(), st = T.data.settings;
+  const rows = missingByClass(), st = T.data.settings, gone = T.data.excluded || [];
   const chips = (ids, click) => ids.length ? ids.map(id => `<span class="mchip${click ? ' go' : ''}" ${click ? `data-id="${esc(id)}"` : ''}>${esc(id)}</span>`).join('') : '<span class="muted">없음</span>';
   const n = rows.reduce((a, r) => a + r.absent.length + r.noWs.length + r.noQuiz.length, 0);
   $('#missCard').innerHTML = `<div class="row"><h2 style="margin:0">🙋 빠진 학생 모아 보기 <span class="muted">(${n}명)</span></h2>
       <button class="sm" id="missCopy" style="margin-left:auto">목록 복사</button></div>
-    <p class="muted" style="margin:6px 0">한 명이라도 참여한 반만 확인합니다. <b>미접속</b>=한 번도 들어오지 않음(결석 등), <b>활동지 미제출</b>=같은 반에 제출한 학생이 있는데 아직 안 냄, <b>이해도 미응시</b>=같은 반에 응시를 마친 학생이 있는데 아직 시작 안 함.</p>
+    <p class="muted" style="margin:6px 0">한 명이라도 참여한 반만 확인합니다. <b>미접속</b>=한 번도 들어오지 않음(결석 등), <b>활동지 미제출</b>=같은 반에 제출한 학생이 있는데 아직 안 냄, <b>이해도 미응시</b>=같은 반에 응시를 마친 학생이 있는데 아직 시작 안 함.<br>학번을 누르면 상태를 고치거나 전학으로 빈 번호(궐번)를 삭제할 수 있어요.</p>
     <div class="row" style="margin-bottom:8px"><label class="f" style="margin:0">반별 학번 범위</label>
       <input type="text" id="rosterIn" value="${esc(st.roster || '')}" placeholder="예) 1801-1828, 1901-1927  (반마다 첫 번호-끝 번호)" style="flex:1;min-width:260px">
       <button class="sm" id="rosterSave">저장</button></div>
     ${rows.length ? `<table class="score miss"><thead><tr><th>반</th><th>참여</th><th>미접속</th><th>활동지 미제출</th><th>이해도 미응시</th></tr></thead><tbody>
       ${rows.map(r => `<tr><td><b>${esc(r.cls)}xx</b></td><td>${r.joined}/${r.total}${r.guessed ? '<div class="muted" style="font-size:11px">범위 미입력: 가장 큰 번호까지</div>' : ''}</td>
-        <td>${chips(r.absent, false)}</td><td>${chips(r.noWs, true)}</td>
+        <td>${chips(r.absent, true)}</td><td>${chips(r.noWs, true)}</td>
         <td>${chips(r.noQuiz, true)}${r.quizIng.length ? `<div class="muted" style="font-size:12px;margin-top:4px">응시 중: ${r.quizIng.map(esc).join(', ')}</div>` : ''}</td></tr>`).join('')}
-      </tbody></table>` : '<p class="muted">아직 참여한 학생이 없습니다.</p>'}`;
-  $$('#missCard .mchip.go').forEach(x => x.onclick = () => openDetail(x.dataset.id));
+      </tbody></table>` : '<p class="muted">아직 참여한 학생이 없습니다.</p>'}
+    ${gone.length ? `<div class="row" style="margin-top:10px"><b style="font-size:13.5px">🗑 삭제한 학번(궐번)</b>${gone.map(id => `<span class="mchip go" data-back="${esc(id)}" title="누르면 되돌립니다">${esc(id)} ↩</span>`).join('')}<span class="muted">누르면 명단으로 되돌립니다.</span></div>` : ''}`;
+  $$('#missCard .mchip[data-id]').forEach(x => x.onclick = () => { const s = T.data.students.find(v => v.id === x.dataset.id); s ? openDetail(s.id) : editStatus(x.dataset.id, null); });
+  $$('#missCard [data-back]').forEach(x => x.onclick = async () => {
+    if (!await confirmBox(`학번 ${x.dataset.back}을(를) 명단으로 되돌릴까요?`)) return;
+    try { await call('tExclude', { id: x.dataset.back, on: false }); toast('명단으로 되돌렸습니다.'); } catch (e) { toast(gfErr(e), true); }
+    loadTeacher();
+  });
   $('#rosterSave').onclick = async () => {
     const v = $('#rosterIn').value.trim();
     try { const r = await call('tSettings', { settings: { roster: v } }); T.data.settings = r.settings || T.data.settings; T.data.settings.roster = (r.settings && r.settings.roster !== undefined) ? r.settings.roster : v; toast('반별 학번 범위를 저장했어요.'); drawMissing(); } catch (e) { toast(e.message, true); }
@@ -1254,13 +1261,13 @@ function drawCharts() {
     return bar2(cx - bw2 - 1, r.a, 'var(--s1)', `${r.n} 가채점 평균 ${r.a.toFixed(0)}%`) + bar2(cx + 1, r.f, 'var(--s2)', `${r.n} 최종 평균 ${r.f.toFixed(0)}%`) +
       `<text x="${cx}" y="${H2 - 10}" font-size="11" text-anchor="middle" fill="#5b6474">${esc(r.n.split(' ')[0] + ' ' + (r.n.split(' ')[1] || ''))}</text>`; }).join('');
   $('#chEl').innerHTML = `<h3 style="margin-top:0">평가 요소별 평균 (만점 대비 %)</h3>
-    <div class="legend"><span><i style="background:var(--s1)"></i>가채점</span><span><i style="background:var(--s2)"></i>최종(이해도 감점 반영)</span></div>
+    <div class="legend"><span><i style="background:var(--s1)"></i>가채점</span><span><i style="background:var(--s2)"></i>최종(교사 재검 반영)</span></div>
     <svg viewBox="0 0 ${W} ${H2}">${g2}<line x1="${Lm}" x2="${W - 6}" y1="${H2 - B}" y2="${H2 - B}" stroke="var(--axis)"/>${b2}</svg>`;
   chartTip($('#chHist')); chartTip($('#chEl'));
 }
 function scoreCell(e) {
   return `<div class="sc"><span class="a">가 ${e.auto}</span>${e.review != null ? ` · <span class="r">재 ${e.review}</span>` : ''}<br>
-    ${e.quiz != null ? `이해 ${e.quiz}${e.deduct ? ` <span class="d">감 −${e.deduct}</span>` : ''}` : '<span class="a">이해 -</span>'}<br><span class="f">= ${e.final}</span></div>`;
+    ${e.quiz != null ? `이해 ${e.quiz}` : '<span class="a">이해 -</span>'}<br><span class="f">= ${e.final}</span></div>`;
 }
 const FIELD_SHORT = { cv: '비전', nlp: '자연어', speech: '음성' };
 function drawTable() {
@@ -1268,20 +1275,20 @@ function drawTable() {
   drawClassBar();
   const rows = shownStudents();
   const qs = s => s.locked ? '<span class="pill bad">🔒 잠김</span>' : { none: '<span class="pill">미응시</span>', inprogress: '<span class="pill warn">응시 중</span>', submitted: '<span class="pill ok">제출</span>' }[s.quizStatus];
+  const ED = '<br><button class="sm ed">✎ 수정</button>';
   $('#tbl').innerHTML = rows.length ? `<table class="score"><thead><tr>
     <th>학번</th><th>분야</th><th>활동지</th><th>이해도</th><th>이탈</th>
     ${rb.map(r => `<th>${esc(r.name)}<br><span class="muted">${r.max}점 (${r.levels.join('/')})</span></th>`).join('')}
-    <th>가채점<br>총점</th><th>재검<br>총점</th><th>이해도<br>감점</th><th>최종</th></tr></thead><tbody>
+    <th>가채점<br>총점</th><th>최종</th></tr></thead><tbody>
     ${rows.map(s => `<tr class="click" data-id="${esc(s.id)}">
       <td><b>${esc(s.id)}</b></td><td>${esc(FIELD_SHORT[s.field] || '-')}</td>
-      <td>${s.wsSubmitted ? '<span class="pill ok">제출</span>' : s.wsSaved ? '<span class="pill warn">작성 중</span>' : '<span class="pill">없음</span>'}</td>
-      <td>${qs(s)}${s.aiAt ? `<br><span class="pill pri">AI</span>${s.aiCheck ? `<br><span class="pill warn">확인 ${s.aiCheck}</span>` : ''}` : ''}</td><td>${s.score.leaves ? `<b style="color:var(--bad)">${s.score.leaves}</b>` : 0}${s.score.leavesAll > s.score.leaves ? `<br><span class="muted">(+${s.score.leavesAll - s.score.leaves} 인정)</span>` : ''}</td>
+      <td>${s.wsSubmitted ? '<span class="pill ok">제출</span>' : s.wsSaved ? '<span class="pill warn">작성 중</span>' : '<span class="pill">없음</span>'}${s.wsSubmitted ? '' : ED}</td>
+      <td>${qs(s)}${s.quizStatus === 'none' ? ED : ''}${s.aiAt ? `<br><span class="pill pri">AI</span>${s.aiCheck ? `<br><span class="pill warn">확인 ${s.aiCheck}</span>` : ''}` : ''}</td><td>${s.score.leaves ? `<b style="color:var(--bad)">${s.score.leaves}</b>` : 0}${s.score.leavesAll > s.score.leaves ? `<br><span class="muted">(+${s.score.leavesAll - s.score.leaves} 인정)</span>` : ''}</td>
       ${s.score.elements.map(e => `<td>${scoreCell(e)}</td>`).join('')}
-      <td>${s.score.totals.auto}</td><td style="color:var(--rev);font-weight:700">${s.score.totals.review}</td>
-      <td style="color:var(--bad);font-weight:700">${s.score.totals.deduct ? '−' + s.score.totals.deduct : 0}</td>
+      <td>${s.score.totals.auto}</td>
       <td style="font-weight:800;font-size:15px">${s.score.totals.final}${s.score.baseApplied ? '<br><span class="muted">기본점수</span>' : ''}</td></tr>`).join('')}
     </tbody></table>` : `<p style="padding:16px">${T.data.students.length ? '조건에 맞는 학생이 없습니다.' : '아직 접속한 학생이 없습니다.'}</p>`;
-  $$('#tbl tr.click').forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));
+  $$('#tbl tr.click').forEach(tr => tr.onclick = e => e.target.closest('.ed') ? editStatus(tr.dataset.id, T.data.students.find(s => s.id === tr.dataset.id)) : openDetail(tr.dataset.id));
 }
 /* 반별 보기: 학번 앞 2자리(학년+반)로 구분 */
 const clsOf = id => String(id).slice(0, 2);
@@ -1299,13 +1306,13 @@ function drawClassBar() {
 }
 function downloadCsv() {
   const rb = T.data.rubric, H = ['학번', '분야', '활동지', '이해도평가', '이탈(인정제외)'];
-  rb.forEach(r => H.push(r.name + ' 가채점', r.name + ' 재검', r.name + ' 이해도', r.name + ' 감점', r.name + ' 최종'));
-  H.push('가채점 총점', '재검 총점', '이해도 감점', '최종 점수', '교사 메모');
+  rb.forEach(r => H.push(r.name + ' 가채점', r.name + ' 재검', r.name + ' 이해도', r.name + ' 최종'));
+  H.push('가채점 총점', '최종 점수', '교사 메모');
   const Ls = [H];
   shownStudents().forEach(s => {
     const r = [s.id, s.field || '', s.wsSubmitted ? '제출' : '미제출', s.quizStatus, s.score.leaves];
-    s.score.elements.forEach(e => r.push(e.auto, e.review == null ? '' : e.review, e.quiz || '', e.deduct ? -e.deduct : 0, e.final));
-    r.push(s.score.totals.auto, s.score.totals.review, -s.score.totals.deduct, s.score.totals.final, s.memo || '');
+    s.score.elements.forEach(e => r.push(e.auto, e.review == null ? '' : e.review, e.quiz || '', e.final));
+    r.push(s.score.totals.auto, s.score.totals.final, s.memo || '');
     Ls.push(r);
   });
   const csv = '﻿' + Ls.map(r => r.map(v => { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v) && isNaN(Number(v))) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',')).join('\n');
@@ -1316,45 +1323,35 @@ function downloadCsv() {
 async function openDetail(id) {
   let d;
   try { d = await call('tDetail', { id }); } catch (e) { return toast(e.message, true); }
-  $$('#detailOv').forEach(x => x.remove());
   const rb = T.data.rubric, sc = d.score, q = d.quiz || {}, rv = (d.review && d.review.levels) || [null, null, null, null];
-  const o = modal(`<div class="detail">
-    <div class="row"><h2 style="margin:0">학번 ${esc(d.id)}</h2>
+  const noQuiz = !q.status || q.status === 'none', canReopen = d.wsSubmitted && noQuiz;
+  // 같은 학생을 다시 그릴 때(판정 변경 등) 스크롤 위치와 아직 저장하지 않은 재검 점수·메모를 유지
+  const old = $('#detailOv'), same = old && old.dataset.id === d.id ? { top: $$('.gd-col', old).map(c => c.scrollTop), lv: $$('[data-rv]', old).map(x => x.value), memo: $('#memo', old).value } : null;
+  $$('#detailOv').forEach(x => x.remove());
+  const o = modal(`<div class="detail gd">
+    <div class="row gd-head"><h2 style="margin:0">학번 ${esc(d.id)}</h2>
       <span class="pill">${esc((d.fields || {})[d.ws && d.ws.field] || '분야 미선택')}</span>
       <span class="muted">${esc(d.ws && d.ws.topic)}</span>
-      ${d.wsSubmitted && (!(d.quiz || {}).status || d.quiz.status === 'none') ? '<button style="margin-left:auto" data-act="tReopenWs">🔓 활동지 제출 해제</button>' : ''}
-      <button style="${d.wsSubmitted && (!(d.quiz || {}).status || d.quiz.status === 'none') ? '' : 'margin-left:auto'}" id="dRpt">📄 보고서</button>${/^https:\/\/[^\s"'<>]+$/.test(((d.ws || {}).practice || {}).colab || '') ? `<a class="btnlink" href="${esc(d.ws.practice.colab)}" target="_blank" rel="noopener">📓 코랩 열기</a>` : ''}<button id="dx">닫기 ✕</button></div>
+      <span class="row gd-btns"><button id="dEdit">✎ 상태 수정 · 궐번 삭제</button>
+      ${canReopen ? '<button data-act="tReopenWs">🔓 활동지 제출 해제</button>' : ''}
+      <button id="dRpt">📄 보고서</button>${/^https:\/\/[^\s"'<>]+$/.test(((d.ws || {}).practice || {}).colab || '') ? `<a class="btnlink" href="${esc(d.ws.practice.colab)}" target="_blank" rel="noopener">📓 코랩 열기</a>` : ''}<button id="dx">닫기 ✕</button></span></div>
+    <div class="gd-cols">
 
-    <h3>점수 산출</h3>
-    <table><thead><tr><th>평가 요소</th><th>가채점(자동)</th><th>교사 재검</th><th>이해도 평가</th><th>이해도 감점</th><th>최종</th></tr></thead><tbody>
-    ${rb.map((r, e) => { const x = sc.elements[e]; return `<tr>
-      <td class="l"><b>${esc(r.name)}</b> (${r.max})<ul class="reasons">${sc.autoReasons[e].map(t => `<li>${esc(t)}</li>`).join('')}</ul></td>
-      <td>${x.auto}</td>
-      <td><select data-rv="${e}" style="width:auto"><option value="">가채점 유지</option>${r.levels.map((lv, k) => `<option value="${k}" ${rv[e] === k ? 'selected' : ''}>${lv}점</option>`).join('')}</select>
-        <div class="muted" style="font-size:12px;max-width:260px;text-align:left" data-rvd="${e}"></div></td>
-      <td>${x.quiz != null ? x.quiz : '-'}</td>
-      <td class="${x.deduct ? 'bad-t' : ''}">${x.deduct ? `−${x.deduct}<br><span class="muted">(${x.deductLevels}급간↓)</span>` : 0}</td>
-      <td><b style="font-size:16px">${x.final}</b></td></tr>`; }).join('')}
-    <tr><th>합계</th><th>${sc.totals.auto}</th><th style="color:var(--rev)">${sc.totals.review}</th><th></th><th class="bad-t">${sc.totals.deduct ? '−' + sc.totals.deduct : 0}</th><th style="font-size:17px">${sc.totals.final}</th></tr>
-    </tbody></table>
-    ${sc.baseApplied ? `<p class="muted">활동지가 없어 기본 점수 ${T.data.baseScore}점이 적용되었습니다. 재검 점수를 입력하면 그 점수로 계산합니다.</p>` : ''}
-    <p class="muted">감점 규칙: 이해도 평가에서 요소별 틀린 문항 1개당 해당 요소 점수를 한 급간 내립니다(최하 급간 아래로는 내려가지 않음). 재검 점수가 있으면 재검 점수에서 내립니다.</p>
-    <label class="f">교사 메모 (발표 평가 근거 등)</label><textarea id="memo">${esc((d.review && d.review.memo) || '')}</textarea>
-    <div class="row" style="margin-top:8px"><button class="pri" id="saveRv">재검 점수·메모 저장</button></div>
-
-    <h3>이해도 평가 ${({ none: '<span class="pill">미응시</span>', inprogress: '<span class="pill warn">응시 중</span>', submitted: '<span class="pill ok">제출</span>' })[q.status || 'none']} ${q.locked ? '<span class="pill bad">🔒 잠김</span>' : ''}</h3>
+    <section class="gd-col">
+    <h3 class="gd-t">① 학생 답안 · 이해도 평가 ${({ none: '<span class="pill">미응시</span>', inprogress: '<span class="pill warn">응시 중</span>', submitted: '<span class="pill ok">제출</span>' })[q.status || 'none']} ${q.locked ? '<span class="pill bad">🔒 잠김</span>' : ''}</h3>
     <p class="muted">시작 ${fmtTime(q.startedAt)} · 마감 ${fmtTime(q.deadline)} · 제출 ${fmtTime(q.submittedAt)}${q.unlocks ? ` · 잠금 해제 ${q.unlocks}회` : ''}${q.ai ? ` · AI 채점 ${fmtTime(q.ai.at)} (${esc(q.ai.by)})` : ''}</p>
+    ${q.manual ? '<p class="guide">선생님이 <b>응시 처리</b>한 학생입니다. 답안이 없어 1~3번 기준이 최하점이니, 맞은 문항을 정답 처리로 바꾸거나 오른쪽에서 재검 점수를 고르세요.</p>' : ''}
     <div class="row">
       ${q.locked ? '<button class="pri" data-act="tUnlock">잠금 해제</button>' : ''}
       ${q.status === 'inprogress' || q.status === 'submitted' ? `<span class="addmin">추가 시간 <input type="number" id="addMin" min="1" max="60" step="1" value="5" style="width:64px">분
         <button data-act="tAddTime" ${q.status === 'submitted' ? 'data-reopen="1"' : ''}>⏱ ${q.status === 'submitted' ? '추가 시간 주기(다시 풀기)' : '시간 늘리기'}</button></span>` : ''}
       ${q.status === 'submitted' ? `<button id="aiOne">🤖 AI로 ${q.ai ? '다시 ' : ''}채점</button>` : ''}
       ${q.status === 'inprogress' ? '<button data-act="tForceSubmit">강제 제출</button>' : ''}
-      ${q.status && q.status !== 'none' ? '<button class="danger" data-act="tResetQuiz">응시 초기화(재응시)</button>' : ''}
-      ${(!q.status || q.status === 'none') && d.wsSubmitted ? '<button data-act="tReopenWs">활동지 제출 취소(다시 수정 허용)</button>' : ''}
+      ${!noQuiz ? '<button class="danger" data-act="tResetQuiz">응시 초기화(재응시)</button>' : ''}
+      ${canReopen ? '<button data-act="tReopenWs">활동지 제출 취소(다시 수정 허용)</button>' : ''}
       <button data-act="tResetPin">학생 비밀번호 초기화</button>
     </div>
-    ${(q.questions || []).map((x, i) => quizReview(x, i, d)).join('')}
+    ${(q.questions || []).map((x, i) => quizReview(x, i, d)).join('') || '<p class="muted">아직 이해도 평가 답안이 없습니다.</p>'}
 
     <h3>이탈 기록 (${sc.leaves}회 반영 / 전체 ${sc.leavesAll}회)</h3>
     ${(d.events || []).length ? `<table><thead><tr><th>시각</th><th>유형</th><th>실수 인정(횟수 제외)</th></tr></thead><tbody>
@@ -1362,21 +1359,48 @@ async function openDetail(id) {
       <td><label class="switch" style="justify-content:center"><input type="checkbox" data-ex="${i}" ${ev.excused ? 'checked' : ''}> 인정</label></td></tr>`).join('')}</tbody></table>`
       : '<p class="muted">기록 없음</p>'}
     <p class="muted">이탈 기록은 점수에 직접 반영되지 않으며, 잠금 판단과 교사 확인용입니다. 인정 처리한 기록은 횟수에서 빠집니다.</p>
+    </section>
 
-    <h3>활동지 원문 ${d.wsSubmitted ? '<span class="pill ok">제출</span>' : ''} <span class="muted">마지막 저장 ${fmtTime(d.wsSaved)}</span></h3>
-    <div id="wsView" data-ro="1" style="background:var(--bg);padding:10px;border-radius:10px"></div>
-  </div>`, { big: true });
+    <section class="gd-col gd-rep">
+    <h3 class="gd-t">② 학생이 작성한 보고서 · 활동지 ${d.wsSubmitted ? '<span class="pill ok">제출</span>' : '<span class="pill">미제출</span>'} <span class="muted">마지막 저장 ${fmtTime(d.wsSaved)}</span></h3>
+    <div id="wsView" data-ro="1"></div>
+    </section>
+
+    <section class="gd-col gd-score">
+    <h3 class="gd-t">③ 가채점 · 교사 재검</h3>
+    <div class="gd-sum"><div>가채점<b>${sc.totals.auto}</b></div><div class="fin">최종<b>${sc.totals.final}</b></div></div>
+    ${sc.baseApplied ? `<p class="muted">활동지가 없어 기본 점수 ${T.data.baseScore}점이 적용되었습니다. 재검 점수를 입력하면 그 점수로 계산합니다.</p>` : ''}
+    ${rb.map((r, e) => { const x = sc.elements[e]; return `<div class="gd-el">
+      <div class="gd-n"><b>${esc(r.name)}</b> <span class="muted">${r.max}점</span></div>
+      <div class="gd-v"><span>가채점(자동) <b>${x.auto}</b></span><span>이해도 정답 <b>${x.quiz != null ? x.quiz : '-'}</b></span><span>최종 <b class="gd-f">${x.final}</b></span></div>
+      <label class="gd-rv">교사 재검 <select data-rv="${e}"><option value="">가채점 유지</option>${r.levels.map((lv, k) => `<option value="${k}" ${rv[e] === k ? 'selected' : ''}>${lv}점</option>`).join('')}</select></label>
+      <div class="muted gd-d" data-rvd="${e}"></div>
+      <ul class="reasons">${sc.autoReasons[e].map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`; }).join('')}
+    <label class="f">교사 메모 (발표 평가 근거 등)</label><textarea id="memo">${esc((d.review && d.review.memo) || '')}</textarea>
+    <p class="muted">채점 방법: 1~3번 기준은 이해도 평가 답안으로, 4번 기준은 보고서 제출 여부와 빈 항목 수(1~3개 12점, 4~6개 9점, 7개 이상 6점)로 가채점합니다. 답을 하나도 쓰지 않은 기준은 최하점입니다. 재검 점수를 고르면 그 점수가 최종 점수가 됩니다.</p>
+    <div class="gd-save"><button class="pri" id="saveRv">재검 점수·메모 저장</button><span class="warnline" id="rvDirty"></span></div>
+    </section>
+    </div>
+  </div>`, { full: true });
+  o.dataset.id = d.id;
   o.id = 'detailOv';
   const keep = S.ws; S.ws = d.ws;
   const wv = $('#wsView', o); wv.innerHTML = d.ws ? worksheetHtml(true) : '없음';
-  if (d.ws) { drawTimeline(wv); drawVenn(wv); }
+  if (d.ws) { drawTimeline(wv); drawVenn(wv); $('#figPanel', wv).innerHTML = d.fig1 || d.fig2 ? figPanelHtml([d.fig1 || null, d.fig2 || null], true) : '<p class="muted" style="margin:0">올린 그림이 없습니다.</p>'; }
   S.ws = keep;
   const close = () => { o.remove(); loadTeacher(); };
+  $('#dEdit', o).onclick = () => editStatus(id, { wsSubmitted: !!d.wsSubmitted, quizStatus: q.status || 'none', score: sc }, gone => gone ? close() : openDetail(id));
   $('#dx', o).onclick = close;
   $('#dRpt', o).onclick = () => (d.ws && d.ws.techs) ? openReport(d.ws || {}, [d.fig1 || null, d.fig2 || null], d.id) : toast('작성한 활동지가 없습니다.', true);
   o.addEventListener('click', e => { if (e.target === o) close(); });
   const showRvDesc = () => $$('[data-rv]', o).forEach(sel => { const e = +sel.dataset.rv; $(`[data-rvd="${e}"]`, o).textContent = sel.value === '' ? '' : rb[e].desc[+sel.value]; });
-  $$('[data-rv]', o).forEach(sel => sel.onchange = showRvDesc); showRvDesc();
+  const saved = $$('[data-rv]', o).map(x => x.value).join() + '|' + $('#memo', o).value;
+  const sync = () => { showRvDesc(); $('#rvDirty', o).textContent = $$('[data-rv]', o).map(x => x.value).join() + '|' + $('#memo', o).value === saved ? '' : '저장 전'; };
+  if (same) {
+    $$('[data-rv]', o).forEach((x, k) => x.value = same.lv[k]); $('#memo', o).value = same.memo;
+    $$('.gd-col', o).forEach((c, k) => c.scrollTop = same.top[k]);
+  }
+  $$('[data-rv]', o).forEach(sel => sel.onchange = sync); $('#memo', o).oninput = sync; sync();
   if ($('#aiOne', o)) $('#aiOne', o).onclick = async () => {
     const b = $('#aiOne', o); b.disabled = true; b.textContent = '🤖 채점하는 중…';
     try { await call('tAiGrade', { id }); toast('AI 채점을 마쳤습니다.'); openDetail(id); } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = '🤖 AI로 채점'; }
@@ -1404,6 +1428,44 @@ async function openDetail(id) {
     const v = sel.value === '' ? null : sel.value === '1';
     try { await call('tOverride', { id, qid: sel.dataset.ov, value: v }); openDetail(id); } catch (e) { toast(e.message, true); }
   });
+}
+/* 미제출·미응시·미접속 학생의 상태를 교사가 직접 고치거나, 전학 등으로 빈 번호(궐번)를 명단에서 뺀다.
+ * st = 현재 상태(없으면 한 번도 접속하지 않은 학번), done(gone) = 끝난 뒤 호출 */
+function editStatus(id, st, done = () => loadTeacher()) {
+  const opt = (v, t, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${t}</option>`;
+  const ws0 = st && st.wsSubmitted ? 'y' : 'n', q0 = st ? st.quizStatus : 'none';
+  const o = modal(`<h2>학번 ${esc(id)} 상태 수정</h2>
+    ${st ? `<div class="grid2" style="text-align:left">
+      <div><label class="f">활동지</label><select id="esWs">${opt('n', '미제출', ws0)}${opt('y', '제출', ws0)}</select></div>
+      <div><label class="f">이해도 평가</label><select id="esQ">${opt('none', '미응시', q0)}${q0 === 'inprogress' ? opt('inprogress', '응시 중', q0) : ''}${opt('submitted', '제출(응시함)', q0)}</select></div></div>`
+    : '<p class="muted">아직 한 번도 접속하지 않은 학번입니다. 등록하면 점수표에 나타나 제출 상태와 점수를 입력할 수 있어요.</p>'}
+    <div class="row" style="justify-content:center;margin-top:16px"><button class="danger" id="esDel">🗑 궐번(전학)으로 삭제</button><button id="esNo" style="margin-left:auto">취소</button><button class="pri" id="esOk">${st ? '저장' : '학생 등록'}</button></div>`);
+  const run = async (steps, msg, gone) => {
+    $$('button', o).forEach(b => b.disabled = true);
+    try { for (const [a, p] of steps) await call(a, { id, ...p }); toast(msg); } catch (e) { toast(gfErr(e), true); }
+    o.remove(); done(gone);
+  };
+  $('#esNo', o).onclick = () => o.remove();
+  $('#esDel', o).onclick = async () => {
+    if (await confirmBox(`학번 ${id}을(를) 궐번으로 삭제할까요?\n학생 목록, 통계, 점수표에서 빠지고 이 학번으로 로그인할 수 없어요.\n작성한 내용은 구글 시트에 남으며, '빠진 학생 모아 보기'의 삭제한 학번에서 되돌릴 수 있어요.`, '삭제')) run([['tExclude', { on: true }]], `${id}을(를) 명단에서 삭제했습니다.`, true);
+  };
+  $('#esOk', o).onclick = async () => {
+    if (!st) return run([['tAddStudent']], `${id} 학생을 등록했습니다.`);
+    const ws = $('#esWs', o).value, qz = $('#esQ', o).value, steps = [], warn = [];
+    if (ws === 'n' && ws0 === 'y' && qz !== 'none') return toast('이해도 평가를 시작한 학생은 활동지를 미제출로 바꿀 수 없어요. 이해도 평가도 미응시로 바꿔 주세요.', true);
+    if (qz !== q0) {
+      if (qz === 'none') { steps.push(['tResetQuiz']); warn.push('이해도 평가 답안과 이탈 기록이 초기화됩니다(기존 기록은 이력으로 보관).'); }
+      else if (q0 === 'inprogress') { steps.push(['tForceSubmit']); warn.push('지금까지 쓴 답으로 이해도 평가를 제출 처리합니다.'); }
+      else { steps.push(['tMarkQuiz']); warn.push('이해도 답안이 비어 있어 1~3번 기준은 최하점입니다. 채점 화면에서 문항을 정답 처리하거나 재검 점수를 고르세요.'); }
+    }
+    if (ws !== ws0) {
+      steps.push([ws === 'y' ? 'tMarkWs' : 'tReopenWs']);
+      if (ws === 'y') warn.push(st.score.wsEmpty ? `활동지 내용이 비어 있습니다. 제출 처리하면 기본 점수 ${T.data.baseScore}점 대신 기준별 최하점의 합으로 계산되니 재검 점수를 확인하세요.` : '보고서 작성 및 발표 가채점이 제출 기준(15점, 빈 항목이 있으면 급간별 차감)으로 바뀌고, 학생은 활동지를 더 수정할 수 없어요.');
+      else warn.push('학생이 활동지를 다시 수정하고 제출할 수 있게 됩니다.');
+    }
+    if (!steps.length) return o.remove();
+    if (await confirmBox(`학번 ${id}의 상태를 바꿀까요?\n\n${warn.map(w => '· ' + w).join('\n')}`)) run(steps, '상태를 수정했습니다.');
+  };
 }
 function quizReview(q, i, d) {
   const a = (d.answers || {})[q.id], res = ((d.quiz || {}).results || {})[q.id], ov = ((d.quiz || {}).overrides || {})[q.id];

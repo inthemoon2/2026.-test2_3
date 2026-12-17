@@ -273,3 +273,31 @@ body:has(#app.wide) #toTop{display:flex}
 .clssum{flex-basis:100%;font-size:14px;color:var(--sub);margin-top:2px}
 /* 파일로 채점 */
 .gfile{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+/* 채점 화면: 학생 답안 | 보고서 | 채점 (칸마다 따로 스크롤) */
+#detailOv{padding:8px}
+.overlay .panel.full{max-width:none;height:100%;padding:0;text-align:left;overflow:hidden;animation:none}
+.gd{height:100%;display:flex;flex-direction:column}
+.gd-head{padding:10px 16px;border-bottom:1px solid var(--line)}
+.gd-btns{margin-left:auto}
+.gd-cols{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) 310px}
+.gd-col{overflow-y:auto;min-width:0;padding:0 14px 20px;overscroll-behavior:contain}
+.gd-col+.gd-col{border-left:1px solid var(--line)}
+.gd h3.gd-t{position:sticky;top:0;z-index:6;background:inherit;margin:0 -14px 8px;padding:10px 14px;border-bottom:2px solid var(--ink)}
+.gd-col{background:#fff}.gd-rep{background:var(--bg)}
+.gd-rep .card{padding:12px 14px;margin-bottom:10px}
+.gd-rep .grid2,.gd-rep .grid3{grid-template-columns:1fr 1fr!important}
+.gd-rep textarea{field-sizing:content;min-height:40px!important;resize:none}
+.gd-sum{display:grid;grid-template-columns:repeat(2,auto);gap:4px;background:#f7f8fb;border-radius:10px;padding:8px 10px;font-size:12px;text-align:center}
+.gd-sum b{display:block;font-size:18px}.gd-sum .fin b{font-size:22px}
+.gd-el{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
+.gd-v{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;font-size:13px;margin:4px 0 8px}
+.gd-v .gd-f{font-size:16px}
+.gd-rv{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700;color:var(--rev);white-space:nowrap}
+.gd-d{font-size:12px;margin-top:4px}
+.gd-save{position:sticky;bottom:-20px;background:#fff;border-top:1px solid var(--line);margin:0 -14px -20px;padding:10px 14px;display:flex;gap:10px;align-items:center}
+button.ed{margin-top:4px;padding:1px 7px;font-size:12px}
+@media (max-width:1000px){
+  .overlay .panel.full{overflow:auto}
+  .gd{height:auto}.gd-cols{display:block}.gd-col{overflow:visible}
+  .gd h3.gd-t{position:static}.gd-col+.gd-col{border-left:0}
+}
