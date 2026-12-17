@@ -675,7 +675,7 @@ async function saveWs() {
   try { const r = await call('saveWs', { ws: S.ws }); dirty = false; const st = $('#sst'); if (st) st.textContent = '✓ 저장됨 ' + fmtTime(r.saved); }
   catch (e) { const st = $('#sst'); if (st) st.textContent = '저장 실패 — ' + e.message; toast(e.message, true); }
 }
-window.addEventListener('beforeunload', e => { if (dirty || (S.quiz && S.quiz.active)) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { const dv = $('#detailOv'); if (dirty || (dv && dv.rvDirty()) || (S.quiz && S.quiz.active)) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ═════════════ 이해도 평가 ═════════════ */
 function quizIntro() {
@@ -1385,14 +1385,17 @@ function downloadCsv() {
   a.download = '딥러닝수행평가_점수_' + (T.cls ? clsName(T.cls).replace(' ', '') + '_' : '') + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
 }
 
+/* 재검 점수·메모 자동 저장: 요청은 한 번에 하나씩 순서대로 보낸다(늦게 도착한 옛 값이 새 값을 덮지 않게) */
+let rvChain = Promise.resolve();
 async function openDetail(id) {
   let d;
+  const before = $('#detailOv'); if (before) await before.rvFlush();
   try { d = await call('tDetail', { id }); } catch (e) { return toast(e.message, true); }
   const rb = T.data.rubric, sc = d.score, q = d.quiz || {}, rv = (d.review && d.review.levels) || [null, null, null, null];
   const noQuiz = !q.status || q.status === 'none', canReopen = d.wsSubmitted && noQuiz;
-  // 같은 학생을 다시 그릴 때(판정 변경 등) 스크롤 위치와 아직 저장하지 않은 재검 점수·메모를 유지
-  const old = $('#detailOv'), same = old && old.dataset.id === d.id ? { top: $$('.gd-col', old).map(c => c.scrollTop), lv: $$('[data-rv]', old).map(x => x.value), memo: $('#memo', old).value } : null;
-  $$('#detailOv').forEach(x => x.remove());
+  // 같은 학생을 다시 그릴 때(판정 변경 등) 스크롤 위치와 아직 저장되지 않은 재검 점수·메모를 유지
+  const old = $('#detailOv'), same = old && old.dataset.id === d.id ? { dirty: old.rvDirty(), top: $$('.gd-col', old).map(c => c.scrollTop), lv: $$('[data-rv]', old).map(x => x.value), memo: $('#memo', old).value } : null;
+  $$('#detailOv').forEach(x => { x.rvStop(); x.remove(); });
   const o = modal(`<div class="detail gd">
     <div class="row gd-head"><h2 style="margin:0">학번 ${esc(d.id)}</h2>
       <span class="pill">${esc((d.fields || {})[d.ws && d.ws.field] || '분야 미선택')}</span>
@@ -1433,17 +1436,17 @@ async function openDetail(id) {
 
     <section class="gd-col gd-score">
     <h3 class="gd-t">③ 가채점 · 교사 재검</h3>
-    <div class="gd-sum"><div>가채점<b>${sc.totals.auto}</b></div><div class="fin">최종<b>${sc.totals.final}</b></div></div>
-    ${sc.baseApplied ? `<p class="muted">활동지가 없어 기본 점수 ${T.data.baseScore}점이 적용되었습니다. 재검 점수를 입력하면 그 점수로 계산합니다.</p>` : ''}
+    <div class="gd-sum"><div>가채점<b id="sumA">${sc.totals.auto}</b></div><div class="fin">최종<b id="sumF">${sc.totals.final}</b></div></div>
+    ${sc.baseApplied ? `<p class="muted" id="baseNote">활동지가 없어 기본 점수 ${T.data.baseScore}점이 적용되었습니다. 재검 점수를 입력하면 그 점수로 계산합니다.</p>` : ''}
     ${rb.map((r, e) => { const x = sc.elements[e]; return `<div class="gd-el">
       <div class="gd-n"><b>${esc(r.name)}</b> <span class="muted">${r.max}점</span></div>
-      <div class="gd-v"><span>가채점(자동) <b>${x.auto}</b></span><span>이해도 정답 <b>${x.quiz != null ? x.quiz : '-'}</b></span><span>최종 <b class="gd-f">${x.final}</b></span></div>
+      <div class="gd-v"><span>가채점(자동) <b class="gd-a">${x.auto}</b></span><span>이해도 정답 <b>${x.quiz != null ? x.quiz : '-'}</b></span><span>최종 <b class="gd-f">${x.final}</b></span></div>
       <label class="gd-rv">교사 재검 <select data-rv="${e}"><option value="">가채점 유지</option>${r.levels.map((lv, k) => `<option value="${k}" ${rv[e] === k ? 'selected' : ''}>${lv}점</option>`).join('')}</select></label>
       <div class="muted gd-d" data-rvd="${e}"></div>
       <ul class="reasons">${sc.autoReasons[e].map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`; }).join('')}
-    <label class="f">교사 메모 (발표 평가 근거 등)</label><textarea id="memo">${esc((d.review && d.review.memo) || '')}</textarea>
-    <p class="muted">채점 방법: 1~3번 기준은 이해도 평가 답안으로, 4번 기준은 보고서 제출 여부와 빈 항목 수(1~3개 12점, 4~6개 9점, 7개 이상 6점)로 가채점합니다. 답을 하나도 쓰지 않은 기준은 최하점입니다. 재검 점수를 고르면 그 점수가 최종 점수가 됩니다.</p>
-    <div class="gd-save"><button class="pri" id="saveRv">재검 점수·메모 저장</button><span class="warnline" id="rvDirty"></span></div>
+    <label class="f">교사 메모 (발표 평가 근거 등)</label><textarea id="memo" maxlength="1000">${esc((d.review && d.review.memo) || '')}</textarea>
+    <p class="muted">채점 방법: 1~3번 기준은 이해도 평가 답안으로, 4번 기준은 보고서 제출 여부와 빈 항목 수(1~3개 12점, 4~6개 9점, 7개 이상 6점)로 가채점합니다. 문항마다 점수를 매기지 않고, 그 기준의 문항을 함께 보고 평가 기준표의 한 급간에 맞춥니다. 답을 하나도 쓰지 않은 기준은 최하점입니다. 재검 점수를 고르면 그 점수가 최종 점수가 됩니다.</p>
+    <div class="gd-save"><span id="rvSt" aria-live="polite"></span><button class="sm" id="saveRv" style="margin-left:auto;white-space:nowrap;flex:none">지금 저장</button></div>
     </section>
     </div>
   </div>`, { full: true });
@@ -1453,27 +1456,60 @@ async function openDetail(id) {
   const wv = $('#wsView', o); wv.innerHTML = d.ws ? worksheetHtml(true) : '없음';
   if (d.ws) { drawTimeline(wv); drawVenn(wv); $('#figPanel', wv).innerHTML = d.fig1 || d.fig2 ? figPanelHtml([d.fig1 || null, d.fig2 || null], true) : '<p class="muted" style="margin:0">올린 그림이 없습니다.</p>'; }
   S.ws = keep;
-  const close = () => { o.remove(); loadTeacher(); };
-  $('#dEdit', o).onclick = () => editStatus(id, { wsSubmitted: !!d.wsSubmitted, quizStatus: q.status || 'none', score: sc }, gone => gone ? close() : openDetail(id));
+  let closing = false;
+  const close = async () => {
+    if (closing) return; closing = true;
+    const ok = await o.rvFlush() || await confirmBox('재검 점수·메모를 저장하지 못했어요. 저장하지 않고 닫을까요?', '저장하지 않고 닫기');
+    closing = false; if (!ok) return;
+    o.rvStop(); o.remove(); loadTeacher();
+  };
+  $('#dEdit', o).onclick = async () => await o.rvFlush() && editStatus(id, { wsSubmitted: !!d.wsSubmitted, quizStatus: q.status || 'none', score: sc }, gone => { if (!gone) return openDetail(id); o.rvStop(); o.remove(); loadTeacher(); });
   $('#dx', o).onclick = close;
   $('#dRpt', o).onclick = () => (d.ws && d.ws.techs) ? openReport(d.ws || {}, [d.fig1 || null, d.fig2 || null], d.id) : toast('작성한 활동지가 없습니다.', true);
   o.addEventListener('click', e => { if (e.target === o) close(); });
   const showRvDesc = () => $$('[data-rv]', o).forEach(sel => { const e = +sel.dataset.rv; $(`[data-rvd="${e}"]`, o).textContent = sel.value === '' ? '' : rb[e].desc[+sel.value]; });
-  const saved = $$('[data-rv]', o).map(x => x.value).join() + '|' + $('#memo', o).value;
-  const sync = () => { showRvDesc(); $('#rvDirty', o).textContent = $$('[data-rv]', o).map(x => x.value).join() + '|' + $('#memo', o).value === saved ? '' : '저장 전'; };
+  // 자동 저장: 점수를 고르면 곧바로, 메모는 입력을 멈추면 저장한다
+  const rvNow = () => JSON.stringify({ levels: $$('[data-rv]', o).map(x => x.value === '' ? null : Number(x.value)), memo: $('#memo', o).value });
+  let rvSaved = rvNow(), rvTimer = null, rvOff = false;
+  const rvSt = (msg, bad) => { const el = $('#rvSt', o); el.textContent = msg; el.className = bad ? 'warnline' : 'muted'; };
+  const rvSave = async () => { // 실패하면 false
+    const v = rvNow(); if (rvOff || v === rvSaved) return true;
+    rvSt('저장하는 중…');
+    try { await call('tReview', { id, ...JSON.parse(v) }); }
+    catch (e) { rvSt('저장 실패 — ' + e.message, true); if (!rvOff) rvLater(10000); return false; }
+    rvSaved = v;
+    if (rvNow() === v) rvSt('✓ 자동 저장됨 ' + fmtTime(Date.now()));
+    // 화면을 다시 그리지 않고(메모 입력이 끊기지 않게) 점수 숫자만 새로 고친다
+    call('tDetail', { id }).then(n => {
+      if (rvOff || rvSaved !== v) return;
+      $('#sumA', o).textContent = n.score.totals.auto; $('#sumF', o).textContent = n.score.totals.final;
+      n.score.elements.forEach((x, e) => { $$('.gd-a', o)[e].textContent = x.auto; $$('.gd-f', o)[e].textContent = x.final; });
+      if ($('#baseNote', o)) $('#baseNote', o).classList.toggle('hidden', !n.score.baseApplied);
+    }).catch(() => {});
+    return true;
+  };
+  const rvLater = ms => { clearTimeout(rvTimer); rvTimer = setTimeout(() => o.rvFlush(), ms); };
+  o.rvDirty = () => !rvOff && rvNow() !== rvSaved;
+  o.rvFlush = async () => { // 바뀐 내용을 모두 저장한다. 실패하면 false
+    let ok;
+    do { clearTimeout(rvTimer); ok = await (rvChain = rvChain.then(rvSave)); } while (ok && o.rvDirty());
+    return ok;
+  };
+  o.rvStop = () => { rvOff = true; clearTimeout(rvTimer); };
+  const sync = ms => { showRvDesc(); if (o.rvDirty()) { rvSt('저장 전…'); rvLater(ms); } };
+  rvSt('고치면 자동으로 저장돼요');
   if (same) {
-    $$('[data-rv]', o).forEach((x, k) => x.value = same.lv[k]); $('#memo', o).value = same.memo;
+    if (same.dirty) { $$('[data-rv]', o).forEach((x, k) => x.value = same.lv[k]); $('#memo', o).value = same.memo; }
     $$('.gd-col', o).forEach((c, k) => c.scrollTop = same.top[k]);
   }
-  $$('[data-rv]', o).forEach(sel => sel.onchange = sync); $('#memo', o).oninput = sync; sync();
+  $$('[data-rv]', o).forEach(sel => sel.onchange = () => sync(300));
+  $('#memo', o).oninput = () => sync(1500); $('#memo', o).onchange = () => sync(0);
+  sync(300);
   if ($('#aiOne', o)) $('#aiOne', o).onclick = async () => {
     const b = $('#aiOne', o); b.disabled = true; b.textContent = '🤖 채점하는 중…';
     try { await call('tAiGrade', { id, ...aiOpt() }); toast('AI 채점을 마쳤습니다.'); openDetail(id); } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = '🤖 AI로 채점'; }
   };
-  $('#saveRv', o).onclick = async () => {
-    const levels = $$('[data-rv]', o).map(s => s.value === '' ? null : Number(s.value));
-    try { await call('tReview', { id, levels, memo: $('#memo', o).value }); toast('저장했습니다.'); openDetail(id); } catch (e) { toast(e.message, true); }
-  };
+  $('#saveRv', o).onclick = async () => { if (await o.rvFlush()) toast('저장했습니다.'); };
   const ACT_MSG = { tReopenWs: '이 학생의 활동지 제출을 해제할까요?\n학생이 다시 수정하고 다시 제출할 수 있어요. (교사 화면에서 "1차시 활동지 작성 열기"가 켜져 있어야 학생이 수정할 수 있어요.)', tResetQuiz: '이해도 평가를 초기화하면 이 학생은 새 문항으로 다시 응시합니다(기존 기록은 이력으로 보관). 진행할까요?', tForceSubmit: '현재까지의 답으로 제출 처리할까요?', tResetPin: '학생 비밀번호를 초기화할까요? 학생이 다음 로그인 때 입력하는 번호가 새 비밀번호가 됩니다.' };
   $$('[data-act]', o).forEach(b => b.onclick = async () => {
     const a = b.dataset.act;
