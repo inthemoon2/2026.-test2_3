@@ -301,3 +301,10 @@ button.ed{margin-top:4px;padding:1px 7px;font-size:12px}
   .gd{height:auto}.gd-cols{display:block}.gd-col{overflow:visible}
   .gd h3.gd-t{position:static}.gd-col+.gd-col{border-left:0}
 }
+/* AI 채점 비용 */
+.costbar{display:flex;flex-wrap:wrap;gap:6px 20px;align-items:center;margin-top:12px;padding:10px 14px;border-radius:12px;background:var(--pri-soft);font-size:14px}
+.costbar .big{font-size:18px}
+.costbar input{width:76px;padding:3px 6px}
+.aitest{border:1px dashed #b7c6f7;border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.aitest .switch{display:inline-flex;margin:0 8px}
+.aitest .scrollx{overflow-x:auto}
