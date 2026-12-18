@@ -536,7 +536,7 @@ async function renderWorksheet() {
   $('#labBtn').onclick = () => {
     const box = $('#labBox'); const open = box.classList.toggle('hidden') === false;
     $('#labBtn').textContent = open ? '🧪 실험실 닫기' : '🧪 브라우저 딥러닝 실험실 열기';
-    if (open && !box.dataset.on) { box.dataset.on = 1; window.Lab.mount(box, recordLab); }
+    if (open && !box.dataset.on) { box.dataset.on = 1; window.Lab.mount(box, recordLab, saveLabRuns); }
   };
   $('#submitWs').onclick = async () => {
     const p = progressOf(S.ws);
@@ -631,6 +631,30 @@ async function saveLabFig(r, runs) {
   try {
     S.figs = (await call('saveFig', { slot, fig: { img: r.fig, meta, runs: runs || [] } })).figs;
     renderFigPanel(false); toast(`그림 ${slot + 1}로 저장했어요. 보고서에 들어갑니다.`);
+  } catch (e) { toast(e.message, true); }
+}
+
+/* 실험 비교표를 보고서에 넣기: 실험실 그림이 있으면 그 그림에 실험 목록을 합쳐 저장, 없으면 가장 좋은 결과를 먼저 기록 */
+const runKey = r => [r.dataset, r.layers, r.neurons, r.act, r.lr, r.epoch, r.testAcc, r.testLoss].join('|');
+function mergeRuns(...lists) {
+  const seen = new Set(), out = [];
+  lists.flat().forEach(r => { if (!r || r.testAcc == null) return; const k = runKey(r); if (!seen.has(k)) { seen.add(k); out.push(r); } });
+  return out;
+}
+async function saveLabRuns(runs, current) {
+  const figs = S.figs || [null, null], slots = [0, 1].filter(i => figs[i] && figs[i].src !== 'upload');
+  if (!slots.length) {
+    const cur = current();
+    if (!await confirmBox('보고서에 실험실 그림이 아직 없어요. 지금 화면의 결과를 그림으로 기록하면서 비교표도 함께 넣을까요?', '기록')) return;
+    return recordLab(cur, runs);
+  }
+  const slot = slots.sort((a, b) => (figs[b].runs || []).length - (figs[a].runs || []).length)[0], f = figs[slot];
+  const merged = mergeRuns(f.runs || [], runs);
+  const keep = merged.slice(-10);
+  try {
+    S.figs = (await call('saveFig', { slot, fig: { img: f.img, meta: f.meta, runs: keep, caption: f.caption } })).figs;
+    renderFigPanel(false);
+    toast(`실험 ${keep.length}개를 보고서 비교표에 넣었어요.` + (merged.length > 10 ? ' (최근 10개까지 저장돼요)' : ''));
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1595,22 +1619,30 @@ const PDF_LIBS = [
   'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
   'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'
 ];
-function runsTableHtml(figs) {
-  const fl = (figs || []).filter(Boolean);
-  const f = fl.slice().sort((a, b) => (b.runs || []).length - (a.runs || []).length)[0];
-  const runs = f && (f.runs || []).length >= 2 ? f.runs : [];
-  if (!runs.length) return '';
-  const t = v => esc(v == null ? '' : v);
+/* 보고서 실험 비교표: 두 그림에 저장된 실험 목록 + 그림 자체의 결과 + 실습 과정 칸의 [실험] 기록을 모두 모음 */
+function procRuns(text) {
+  const re = /\[실험\]\s*(.+?)\s*데이터\s*\/\s*은닉층\s*(\d+)개\s*×\s*뉴런\s*(\d+)개,\s*활성화\s*(\S+),\s*학습률\s*([\d.]+),\s*(\d+)에포크\s*→\s*테스트 정확도\s*([\d.]+)%,\s*손실\s*([\d.]+)/g;
+  const out = []; let m;
+  while ((m = re.exec(String(text || '')))) out.push({ dataset: m[1], noise: null, layers: +m[2], neurons: +m[3], act: m[4], lr: +m[5], epoch: +m[6], trainAcc: null, testAcc: +m[7], testLoss: +m[8] });
+  return out;
+}
+function runsTableHtml(figs, w) {
+  const fl = (figs || []).filter(f => f && f.src !== 'upload');
+  const all = mergeRuns(...fl.map(f => f.runs || []), fl.map(f => f.meta), procRuns(((w || {}).practice || {}).process));
+  // 실습 과정 칸에서 읽은 기록은 잡음·훈련 정확도가 없으니, 같은 실험이 그림 쪽에 있으면 그쪽만 남김
+  const runs = all.filter((r, i) => r.trainAcc != null || !all.some((x, j) => j !== i && x.trainAcc != null && runKey(x) === runKey(r)));
+  if (runs.length < 2) return '';
+  const t = v => esc(v == null || v === '' ? '-' : v), pct = v => v == null || v === '' ? '-' : esc(v) + '%';
   return `<div class="box"><div class="t">📊 실험 비교표 (설정을 바꿔 가며 학습한 결과)</div>
     <table class="score rp-runs"><thead><tr><th>#</th><th>데이터</th><th>잡음</th><th>은닉층×뉴런</th><th>활성화</th><th>학습률</th><th>에포크</th><th>훈련 정확도</th><th>테스트 정확도</th><th>테스트 손실</th></tr></thead><tbody>
-    ${runs.map((r, i) => `<tr><td>${i + 1}</td><td>${t(r.dataset)}</td><td>${t(r.noise)}</td><td>${t(r.layers)}×${t(r.neurons)}</td><td>${t(r.act)}</td><td>${t(r.lr)}</td><td>${t(r.epoch)}</td><td>${t(r.trainAcc)}%</td><td><b>${t(r.testAcc)}%</b></td><td>${t(r.testLoss)}</td></tr>`).join('')}
+    ${runs.map((r, i) => `<tr><td>${i + 1}</td><td>${t(r.dataset)}</td><td>${t(r.noise)}</td><td>${t(r.layers)}×${t(r.neurons)}</td><td>${t(r.act)}</td><td>${t(r.lr)}</td><td>${t(r.epoch)}</td><td>${pct(r.trainAcc)}</td><td><b>${pct(r.testAcc)}</b></td><td>${t(r.testLoss)}</td></tr>`).join('')}
     </tbody></table></div>`;
 }
 function reportHtml(w, figs, id) {
   const keep = S.ws; S.ws = w; PRINT = true;
   let body;
   try { body = worksheetHtml(true); } finally { PRINT = false; S.ws = keep; }
-  body = body.replace('<div id="figPanel"></div>', figPanelHtml(figs, true) + '</div>' + runsTableHtml(figs) + '<div>');
+  body = body.replace('<div id="figPanel"></div>', figPanelHtml(figs, true) + '</div>' + runsTableHtml(figs, w) + '<div>');
   return `<div class="rp-title">
       <div class="rp-kicker">딥러닝 탐구 보고서 · ${esc(FIELD_FULL[w.field] || '')}</div>
       <h1>${esc(w.topic || '(탐구 주제 미입력)')}</h1>

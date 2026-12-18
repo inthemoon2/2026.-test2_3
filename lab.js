@@ -97,7 +97,7 @@
   }
 
   /* ── 화면 ── */
-  function mount(el, onRecord) {
+  function mount(el, onRecord, onSaveRuns) {
     el.innerHTML = `
     <div class="lab">
       <div class="row" style="margin-bottom:6px"><b>🧪 브라우저 딥러닝 실험실</b><span class="muted">점의 색(파랑/주황)을 구분하는 신경망을 직접 학습시켜 보세요. 설정을 바꾸며 정확도·손실값이 어떻게 달라지는지 관찰합니다.</span></div>
@@ -231,8 +231,10 @@
         <div class="tblwrap" style="margin-top:6px"><table class="score"><thead><tr><th>#</th><th>데이터</th><th>잡음</th><th>은닉층×뉴런</th><th>활성화</th><th>학습률</th><th>에포크</th><th>훈련 정확도</th><th>테스트 정확도</th><th>테스트 손실</th><th></th></tr></thead><tbody>
         ${runs.map((r, i) => `<tr><td>${i + 1}</td><td>${r.dataset}</td><td>${r.noise}</td><td>${r.layers}×${r.neurons}</td><td>${r.act}</td><td>${r.lr}</td><td>${r.epoch}</td>
           <td>${r.trainAcc}%</td><td><b>${r.testAcc}%</b>${r.testAcc === best ? ' 🏆' : ''}${r.trainAcc - r.testAcc >= 10 ? ' <span class="pill warn">과적합?</span>' : ''}</td><td>${r.testLoss}</td>
-          <td><button class="sm" data-rec="${i}">기록</button></td></tr>`).join('')}</tbody></table></div>`;
+          <td><button class="sm" data-rec="${i}">기록</button></td></tr>`).join('')}</tbody></table></div>
+        ${onSaveRuns ? `<div class="row" style="margin-top:6px"><button class="pri sm" data-a="saveruns">📊 이 비교표를 보고서에 넣기 (${runs.length}개 실험)</button><span class="muted">보고서의 '실험 비교표'에 지금까지 한 실험이 모두 들어가요.</span></div>` : ''}`;
       box.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => onRecord && onRecord(runs[+b.dataset.rec], runsTable()));
+      const sb = box.querySelector('[data-a="saveruns"]'); if (sb) sb.onclick = () => onSaveRuns(runsTable(), snapshotWithFig);
     }
     el.addEventListener('input', e => { if (e.target.type === 'range') showVals(); });
     el.addEventListener('change', e => {
